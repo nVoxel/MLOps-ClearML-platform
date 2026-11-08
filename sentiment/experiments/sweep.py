@@ -1,7 +1,7 @@
 """Hyperparameter sweep: clone a training task with different Args and run
 every clone on the agent ("default" queue), two at a time.
 
-The base task is the latest completed "train tfidf" task, unless
+The base task is the latest completed training task, unless
 --base-task-id is given. The sweep maximizes validation F1 ("val" / "f1");
 the holdout score of the winners is reported for an unbiased comparison.
 
@@ -26,7 +26,7 @@ SEARCH_SPACE = [
 def latest_training_task() -> str:
     tasks = Task.get_tasks(
         project_name=config.PROJECT,
-        task_name="^train tfidf",
+        task_name="^(обучение|train) tfidf",
         task_filter={
             "status": ["completed"],
             "type": ["training"],
@@ -35,7 +35,7 @@ def latest_training_task() -> str:
         },
     )
     if not tasks:
-        raise SystemExit("No completed 'train tfidf' task found; run sentiment/train.py first")
+        raise SystemExit("No completed training task found; run sentiment/train.py first")
     return tasks[0].id
 
 
@@ -48,7 +48,7 @@ def main() -> None:
 
     task = Task.init(
         project_name=config.PROJECT,
-        task_name="hyperparameter sweep",
+        task_name="перебор гиперпараметров",
         task_type=Task.TaskTypes.optimizer,
         reuse_last_task_id=False,
     )

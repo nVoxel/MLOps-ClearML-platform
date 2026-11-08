@@ -36,26 +36,25 @@ def load_source(filename: str, cache_dir: Path) -> pd.DataFrame:
 def describe(dataset: Dataset, frame: pd.DataFrame, series: str) -> None:
     """Attach a preview table and distribution plots to the dataset version."""
     logger = dataset.get_logger()
-    logger.report_table("Preview", series, table_plot=frame.head(10))
+    logger.report_table("Превью", series, table_plot=frame.head(10))
 
-    names = {v: k for k, v in config.LABELS.items()}
-    labels = frame["label"].map(names).value_counts().sort_index()
+    labels = frame["label"].map(dict(enumerate(config.LABEL_NAMES))).value_counts().sort_index()
     logger.report_histogram(
-        "Label distribution",
+        "Распределение меток",
         series,
         values=labels.to_numpy(),
         xlabels=labels.index.tolist(),
-        yaxis="reviews",
+        yaxis="отзывов",
     )
 
     words = frame["text"].str.split().str.len()
     buckets = pd.cut(words, LENGTH_BINS).value_counts().sort_index()
     logger.report_histogram(
-        "Review length, words",
+        "Длина отзыва, слов",
         series,
         values=buckets.to_numpy(),
         xlabels=[str(b) for b in buckets.index],
-        yaxis="reviews",
+        yaxis="отзывов",
     )
 
 
@@ -115,7 +114,7 @@ def main() -> None:
             version=version,
             frame=batch,
             file=args.work_dir / "raw" / f"batch_{i:02d}.parquet",
-            description=f"Amazon reviews, batches 0..{i} ({(i + 1) * args.batch_size} rows)",
+            description=f"Отзывы Amazon, батчи 0..{i} ({(i + 1) * args.batch_size} строк)",
             tags=["raw", f"batch-{i:02d}"],
             parent=parent,
         )
@@ -132,7 +131,7 @@ def main() -> None:
         version=holdout_version,
         frame=test,
         file=args.work_dir / "holdout" / "holdout.parquet",
-        description="Fixed evaluation set sampled from the source test split",
+        description="Фиксированная отложенная выборка из тестовой части источника",
         tags=["holdout"],
     )
 

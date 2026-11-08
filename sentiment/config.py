@@ -10,6 +10,8 @@ DEFAULT_QUEUE = "default"  # experiments and pipeline steps
 SERVICES_QUEUE = "services"  # pipeline controllers
 
 LABELS = {"negative": 0, "positive": 1}
+# Human-readable label names for plots, tables and the UI (index == label id).
+LABEL_NAMES = ["негативный", "позитивный"]
 
 # Source data: https://huggingface.co/datasets/fancyzhx/amazon_polarity (Apache-2.0).
 # Pinned to a commit so every dataset version is reproducible.

@@ -52,10 +52,10 @@ def clean(raw_dataset_name: str, raw_dataset_version: str, min_words: int):
     stats["clean_rows"] = len(frame)
 
     logger = Task.current_task().get_logger()
-    logger.report_table("Cleaning", "row counts", table_plot=pd.DataFrame([stats]).T)
+    logger.report_table("Очистка", "число строк", table_plot=pd.DataFrame([stats]).T)
     logger.report_table(
-        "Cleaning",
-        "examples",
+        "Очистка",
+        "примеры",
         table_plot=frame[["title", "text", "review"]].head(10).map(lambda s: s[:150]),
     )
     return frame[["review", "label"]].reset_index(drop=True), stats, raw.id, raw.version
@@ -76,7 +76,7 @@ def split(frame, val_size: float, seed: int):
         }
     )
     Task.current_task().get_logger().report_table(
-        "Split", "label share", table_plot=balance.rename_axis("label").reset_index()
+        "Разбиение", "доля меток", table_plot=balance.rename_axis("метка").reset_index()
     )
     return train.reset_index(drop=True), val.reset_index(drop=True)
 
@@ -102,7 +102,7 @@ def publish(train, val, stats: dict, raw_id: str, raw_version: str, val_size: fl
         dataset_project=config.PROJECT,
         dataset_version=version,
         dataset_tags=["prepared", f"raw-{raw_version}"],
-        description=f"Cleaned and split from {config.RAW_DATASET} {raw_version} ({raw_id})",
+        description=f"Очищено и разбито из {config.RAW_DATASET} {raw_version} ({raw_id})",
     )
     folder = Path(tempfile.mkdtemp())
     train.to_parquet(folder / "train.parquet", index=False)
@@ -120,8 +120,8 @@ def publish(train, val, stats: dict, raw_id: str, raw_version: str, val_size: fl
     }
     dataset.set_metadata(pd.DataFrame([metadata]).T.rename(columns={0: "value"}).astype(str))
     logger = dataset.get_logger()
-    logger.report_table("Preview", "train", table_plot=train.head(10))
-    logger.report_table("Lineage", "source", table_plot=pd.DataFrame([metadata]).T)
+    logger.report_table("Превью", "train", table_plot=train.head(10))
+    logger.report_table("Происхождение", "источник", table_plot=pd.DataFrame([metadata]).T)
     dataset.upload()
     dataset.finalize()
     print(f"Created {config.PREPARED_DATASET} {version}: {dataset.id}")
@@ -130,17 +130,17 @@ def publish(train, val, stats: dict, raw_id: str, raw_version: str, val_size: fl
 
 def build(raw_version: str = "") -> PipelineController:
     pipe = PipelineController(
-        name="data preparation",
+        name="подготовка данных",
         project=config.PROJECT,
         version="1.0.0",
         add_pipeline_tags=True,
     )
     pipe.set_default_execution_queue(config.DEFAULT_QUEUE)
-    pipe.add_parameter("raw_dataset_name", config.RAW_DATASET, "Raw dataset to prepare")
-    pipe.add_parameter("raw_dataset_version", raw_version, "Raw version (empty = latest)")
-    pipe.add_parameter("min_words", 3, "Drop reviews shorter than this", param_type="int")
-    pipe.add_parameter("val_size", 0.1, "Validation share", param_type="float")
-    pipe.add_parameter("seed", 42, "Random seed", param_type="int")
+    pipe.add_parameter("raw_dataset_name", config.RAW_DATASET, "Сырой датасет")
+    pipe.add_parameter("raw_dataset_version", raw_version, "Версия (пусто = последняя)")
+    pipe.add_parameter("min_words", 3, "Мин. число слов в отзыве", param_type="int")
+    pipe.add_parameter("val_size", 0.1, "Доля validation", param_type="float")
+    pipe.add_parameter("seed", 42, "Сид генератора", param_type="int")
 
     # Steps import this repository's package, so each runs inside a clone of
     # the repo at the current commit, with the pinned requirements installed.

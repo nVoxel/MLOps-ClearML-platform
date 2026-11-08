@@ -1,183 +1,189 @@
-# MLOps ClearML platform
+# MLOps-платформа на ClearML
 
-Course project for "MLOps для DevOps": a self-hosted MLOps platform built on
-[ClearML](https://clear.ml) and Kubernetes, demonstrated on the Amazon Reviews
-sentiment-analysis task.
+Итоговый проект курса «MLOps для DevOps»: самостоятельно развёрнутая
+MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes на примере
+задачи анализа тональности отзывов Amazon (Amazon Reviews).
 
-## Target scope
+## Объём работ
 
-| Points | Feature | Status |
+| Баллы | Что сделано | Статус |
 |---|---|---|
-| 4 | ClearML Server on Kubernetes, experiment tracking, dataset versions | done |
-| 5 | ClearML Agent, data preparation pipeline | done |
-| 6 | Model training, metric/sample/model logging, remote runs on the agent | done |
-| 7 | ClearML Serving + Streamlit UI | planned |
-| 8 | Triton Inference Server, canary / A-B deployment strategies | planned |
-| 9 | Production monitoring, alerts, quality and performance metrics | planned |
+| 4 | ClearML Server в Kubernetes, трекинг экспериментов, версии датасета | готово |
+| 5 | ClearML Agent, пайплайн подготовки данных | готово |
+| 6 | Обучение модели, логирование метрик, примеров и моделей, удалённый запуск на агенте | готово |
+| 7 | ClearML Serving и интерфейс на Streamlit | в работе |
+| 8 | Triton Inference Server, стратегии деплоя (canary / A-B) | запланировано |
+| 9 | Мониторинг модели в продакшене, алерты, метрики качества и производительности | запланировано |
 
-## Environment
+## Окружение
 
-Single-node [k3s](https://k3s.io) cluster on an Ubuntu 24.04 VM
-(8 vCPU, 22 GB RAM, 100 GB disk) on the home LAN.
+Одноузловой кластер [k3s](https://k3s.io) на виртуальной машине Ubuntu 24.04
+(8 vCPU, 22 ГБ ОЗУ, диск 100 ГБ) в домашней сети.
 
-| Service | URL |
+| Сервис | Адрес |
 |---|---|
-| ClearML Web UI | http://192.168.1.15:30080 |
+| Веб-интерфейс ClearML | http://192.168.1.15:30080 |
 | ClearML API | http://192.168.1.15:30008 |
-| ClearML Files | http://192.168.1.15:30081 |
+| Файловый сервер ClearML | http://192.168.1.15:30081 |
 
-## Repository layout
+## Структура репозитория
 
 ```
 infra/
-  helm/clearml/values.yaml           ClearML server Helm values (no secrets)
-  helm/clearml-agent/values*.yaml    ClearML Agent (k8s glue), one release per queue
-  images/clearml-k8s-glue/           glue image: clearml-agent 3.x on Python 3.11
-  scripts/gen-clearml-secrets.sh     generates server keys and web login on the host
-  scripts/deploy-clearml.sh          installs / upgrades the ClearML server
-  scripts/build-glue-image.sh        builds the glue image and loads it into k3s
-  scripts/deploy-clearml-agent.sh    creates queues, installs / upgrades the agents
-  scripts/rotate-agent-credentials.sh replaces the agent API key
+  helm/clearml/values.yaml            values Helm-чарта ClearML Server (без секретов)
+  helm/clearml-agent/values*.yaml     ClearML Agent (k8s glue), по релизу на очередь
+  images/clearml-k8s-glue/            образ glue: clearml-agent 3.x на Python 3.11
+  scripts/gen-clearml-secrets.sh      генерирует ключи сервера и логин веб-интерфейса на хосте
+  scripts/deploy-clearml.sh           устанавливает / обновляет ClearML Server
+  scripts/build-glue-image.sh         собирает образ glue и загружает его в k3s
+  scripts/deploy-clearml-agent.sh     создаёт очереди, устанавливает / обновляет агентов
+  scripts/rotate-agent-credentials.sh перевыпускает API-ключ агента
 sentiment/
-  config.py                          project, dataset, queue and source-data names
-  text.py                            review text cleaning (stdlib only, reused in serving)
-  data/upload_raw.py                 uploads raw data as ClearML dataset versions
-  data/io.py                         helpers to fetch dataset versions into pandas
-  pipelines/data_prep.py             data preparation pipeline
-  train.py                           tracked TF-IDF training run (local or --remote)
-  experiments/sweep.py               grid hyperparameter sweep on the agents
-  experiments/report.py              "Model comparison" report in ClearML Reports
-requirements.txt                     runtime pins exported from uv.lock, used by agent tasks
+  config.py                           имена проекта, датасетов, очередей и источника данных
+  text.py                             очистка текста отзывов (только stdlib, переиспользуется в serving)
+  data/upload_raw.py                  загрузка сырых данных как версий датасета ClearML
+  data/io.py                          чтение версий датасета в pandas
+  pipelines/data_prep.py              пайплайн подготовки данных
+  train.py                            обучение TF-IDF модели с трекингом (локально или --remote)
+  experiments/sweep.py                перебор гиперпараметров на агентах
+  experiments/report.py               отчёт «Сравнение моделей» в ClearML Reports
+requirements.txt                      точные версии зависимостей из uv.lock для задач агента
 ```
 
-## Python environment
+## Python-окружение
 
-Python 3.11 managed by [uv](https://docs.astral.sh/uv/). `scikit-learn` and
-`numpy` are pinned to the versions shipped in the `clearml-serving` inference
-image, so pickled models load there unchanged.
+Python 3.11, зависимости через [uv](https://docs.astral.sh/uv/). Версии
+`scikit-learn` и `numpy` закреплены такими же, как в образе инференса
+`clearml-serving`, чтобы сериализованные модели загружались там без изменений.
 
 ```bash
 uv sync
-uv run clearml-init   # paste credentials from Settings -> Workspace in the web UI
+uv run clearml-init   # вставить ключи из Settings -> Workspace веб-интерфейса
 ```
 
-## Data
+## Данные
 
-Source: [`fancyzhx/amazon_polarity`](https://huggingface.co/datasets/fancyzhx/amazon_polarity)
-(Apache-2.0), pinned to a fixed commit. Labels: `0` negative, `1` positive.
+Источник: [`fancyzhx/amazon_polarity`](https://huggingface.co/datasets/fancyzhx/amazon_polarity)
+(Apache-2.0), зафиксирован на конкретном коммите. Метки: `0` — негативный
+отзыв, `1` — позитивный.
 
 ```bash
 uv run python sentiment/data/upload_raw.py
 ```
 
-| Dataset | Version | Content |
+| Датасет | Версия | Содержимое |
 |---|---|---|
-| `amazon-reviews-raw` | 1.0 | batch 0 (40k reviews) |
-| `amazon-reviews-raw` | 1.1 | 1.0 + batch 1 (80k) |
-| `amazon-reviews-raw` | 1.2 | 1.1 + batch 2 (120k) |
-| `amazon-reviews-holdout` | 1.0 | 20k reviews from the source test split |
+| `amazon-reviews-raw` | 1.0 | батч 0 (40 тыс. отзывов) |
+| `amazon-reviews-raw` | 1.1 | 1.0 + батч 1 (80 тыс.) |
+| `amazon-reviews-raw` | 1.2 | 1.1 + батч 2 (120 тыс.) |
+| `amazon-reviews-holdout` | 1.0 | 20 тыс. отзывов из тестовой части источника |
 
-Each version is a child of the previous one and stores only its new batch.
-Every version carries a preview table and label / review-length histograms.
-The holdout set is shared by all experiments so their metrics are comparable.
+Каждая версия — дочерняя по отношению к предыдущей и хранит только новый
+батч. К каждой версии приложены превью таблицы и гистограммы распределения
+меток и длины отзывов. Отложенная выборка (holdout) общая для всех
+экспериментов, поэтому их метрики сравнимы.
 
-## Data preparation pipeline
+## Пайплайн подготовки данных
 
-[`sentiment/pipelines/data_prep.py`](sentiment/pipelines/data_prep.py) turns a
-raw dataset version into a version of `amazon-reviews-prepared`:
+[`sentiment/pipelines/data_prep.py`](sentiment/pipelines/data_prep.py)
+превращает версию сырого датасета в версию `amazon-reviews-prepared`:
 
-| Step | What it does |
+| Шаг | Что делает |
 |---|---|
-| `clean` | validates columns and labels, builds the model input (cleaned title + body, see `sentiment/text.py`), drops duplicates and reviews under `min_words` |
-| `split` | stratified train / validation split (`val_size`, `seed`) |
-| `publish` | stores `train.parquet` + `val.parquet` as a new prepared version named after the raw version, with row counts and the source raw dataset id as metadata |
+| `clean` | проверяет колонки и метки, собирает вход модели (очищенные заголовок и текст, см. `sentiment/text.py`), удаляет дубликаты и отзывы короче `min_words` слов |
+| `split` | стратифицированное разбиение на train / validation (`val_size`, `seed`) |
+| `publish` | сохраняет `train.parquet` и `val.parquet` как новую версию подготовленного датасета с тем же номером, что у сырой; в метаданных — число строк и id исходного сырого датасета |
 
 ```bash
-uv run python sentiment/pipelines/data_prep.py                    # on the agents
-uv run python sentiment/pipelines/data_prep.py --raw-version 1.1  # a specific raw version
-uv run python sentiment/pipelines/data_prep.py --local            # everything in-process
+uv run python sentiment/pipelines/data_prep.py                    # на агентах
+uv run python sentiment/pipelines/data_prep.py --raw-version 1.1  # конкретная сырая версия
+uv run python sentiment/pipelines/data_prep.py --local            # всё в текущем процессе
 ```
 
-Remote runs enqueue the controller on `services`; it launches each step on
-`default`. Steps are cloned from GitHub at the current commit, so push first.
-The pipeline can be re-run from the UI (Pipelines -> data preparation -> New run)
-with different parameters.
+При удалённом запуске контроллер пайплайна ставится в очередь `services` и
+запускает каждый шаг в очереди `default`. Шаги клонируются из GitHub на
+текущем коммите, поэтому перед запуском нужно сделать push. Пайплайн можно
+перезапустить из веб-интерфейса с другими параметрами
+(Pipelines -> «подготовка данных» -> New run).
 
-## Experiments
+## Эксперименты
 
-[`sentiment/train.py`](sentiment/train.py) trains a TF-IDF classifier on a
-prepared dataset version: `logreg` (logistic regression), `sgd` (linear model
-trained epoch by epoch) or `nb` (complement naive Bayes).
+[`sentiment/train.py`](sentiment/train.py) обучает TF-IDF классификатор на
+версии подготовленного датасета: `logreg` (логистическая регрессия), `sgd`
+(линейная модель, обучаемая по эпохам) или `nb` (complement naive Bayes).
 
 ```bash
-uv run python sentiment/train.py --model logreg                 # here
-uv run python sentiment/train.py --model sgd --remote           # on the agent
+uv run python sentiment/train.py --model logreg                 # локально
+uv run python sentiment/train.py --model sgd --remote           # на агенте
 uv run python sentiment/train.py --dataset_version 1.0 --max_features 20000
 ```
 
-Each run records:
+В каждом запуске сохраняются:
 
-- parameters (`Args`, editable when the task is cloned) and the dataset
-  versions it used (`train`, `holdout` aliases);
-- for `sgd`, per-epoch train / validation loss and accuracy curves;
-- validation and holdout accuracy, F1, precision, recall, ROC AUC, log loss;
-- classification report, confusion matrix and ROC curve on the holdout set;
-- the most informative words for each class;
-- sample predictions and the most confident errors;
-- the fitted scikit-learn pipeline as a ClearML model (labels, tags, metadata).
+- параметры (раздел `Args`, редактируется при клонировании задачи) и
+  использованные версии датасетов (алиасы `train`, `holdout`);
+- для `sgd` — кривые loss и accuracy на train и validation по эпохам;
+- accuracy, F1, precision, recall, ROC AUC и log loss на validation и holdout;
+- отчёт классификации, матрица ошибок и ROC-кривая на holdout;
+- наиболее информативные слова для каждого класса;
+- примеры предсказаний и самые уверенные ошибки;
+- обученный пайплайн scikit-learn как модель ClearML (метки, теги, метаданные).
 
-Remote runs install exactly `requirements.txt` (exported from `uv.lock`) in a
-task pod and check out the commit the task was created from. Any finished
-run can be re-run with other settings from the UI: right-click -> Clone, edit
-`Args`, Enqueue to `default`.
+Удалённый запуск ставит в под задачи ровно `requirements.txt` (экспорт из
+`uv.lock`) и использует тот коммит, на котором задача была создана. Любой
+завершённый запуск можно повторить с другими настройками из веб-интерфейса:
+правый клик -> Clone, изменить `Args`, Enqueue в `default`.
 
-### Hyperparameter sweep
+### Перебор гиперпараметров
 
 ```bash
 uv run python sentiment/experiments/sweep.py --remote
 ```
 
-Clones the latest training task for every combination of model
-(`logreg`, `sgd`, `nb`) x `max_features` (20k, 100k) x `ngram_max` (1, 2),
-runs the 12 clones on `default` two at a time and ranks them by validation F1.
-The optimizer itself runs on `services`.
+Клонирует последнюю задачу обучения для каждой комбинации модели
+(`logreg`, `sgd`, `nb`) x `max_features` (20 тыс., 100 тыс.) x `ngram_max`
+(1, 2), запускает 12 клонов в `default` по два одновременно и ранжирует их по
+F1 на validation. Сам оптимизатор работает в очереди `services`.
 
-### Comparison report
+### Отчёт со сравнением моделей
 
 ```bash
 uv run python sentiment/experiments/report.py
 ```
 
-Creates (or refreshes) the **Model comparison** report under Reports in the
-web UI: best configuration, best run per model type and a leaderboard of all
-runs with validation and holdout metrics and links to each experiment.
+Создаёт (или обновляет) отчёт **«Сравнение моделей»** в разделе Reports
+веб-интерфейса: лучшая конфигурация, лучший запуск для каждого типа модели и
+таблица всех запусков с метриками на validation и holdout и ссылками на
+эксперименты.
 
-## Deploying the platform
+## Развёртывание платформы
 
-On the cluster host, with `kubectl` and `helm` configured:
+На хосте кластера, где настроены `kubectl` и `helm`:
 
 ```bash
 ./infra/scripts/deploy-clearml.sh
 ```
 
-The script generates random server credentials into `~/.mlops-secrets`
-(never committed), stores the apiserver overrides in a Kubernetes Secret and
-installs the `clearml/clearml` chart into the `clearml` namespace.
-The web login is in `~/.mlops-secrets/web-login.txt`.
+Скрипт генерирует случайные ключи сервера в `~/.mlops-secrets` (в git не
+попадают), кладёт переопределения конфигурации apiserver в Kubernetes Secret
+и устанавливает чарт `clearml/clearml` в namespace `clearml`. Логин и пароль
+веб-интерфейса — в `~/.mlops-secrets/web-login.txt`.
 
 ```bash
 ./infra/scripts/build-glue-image.sh
 ./infra/scripts/deploy-clearml-agent.sh
 ```
 
-The upstream glue image (`allegroai/clearml-agent-k8s-base`) runs Python 3.6
-and can only run `clearml-agent` 1.9.3, which cannot re-queue tasks on ClearML
-Server 2.x. `build-glue-image.sh` builds a replacement with buildah
-(`clearml-agent` 3.0.3, `kubectl`, the matching glue launcher, all checksum
-pinned) and imports it into k3s' containerd, so no registry is needed.
+Официальный образ glue (`allegroai/clearml-agent-k8s-base`) работает на
+Python 3.6 и поддерживает только `clearml-agent` 1.9.3, который не умеет
+перекладывать задачи в очередь на ClearML Server 2.x. `build-glue-image.sh`
+собирает замену через buildah (`clearml-agent` 3.0.3, `kubectl` и
+соответствующий launcher, всё с проверкой контрольных сумм) и импортирует
+образ в containerd k3s, поэтому registry не нужен.
 
-`deploy-clearml-agent.sh` deploys the ClearML Agent in Kubernetes glue mode: a small glue pod per queue
-(`default`, `services`) that starts a separate pod for every task. Task pods
-use `python:3.11-bookworm` and share node-local pip and ClearML caches. A
-read-only GitHub token in `~/.mlops-secrets/github.env` (`GIT_USER`,
-`GIT_PASS`) lets them clone this private repository.
+`deploy-clearml-agent.sh` разворачивает ClearML Agent в режиме Kubernetes
+glue: по небольшому glue-поду на очередь (`default`, `services`), который
+запускает отдельный под для каждой задачи. Поды задач используют
+`python:3.11-bookworm` и общие кэши pip и ClearML на узле. Токен GitHub с
+правами только на чтение в `~/.mlops-secrets/github.env` (`GIT_USER`,
+`GIT_PASS`) позволяет им клонировать этот приватный репозиторий.

@@ -42,7 +42,7 @@ from sentiment.data.io import get_dataset, read_file, read_frame
 from sentiment.text import review_text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-NAMES = list(config.LABELS)  # index == label id
+NAMES = config.LABEL_NAMES  # index == label id
 
 DEFAULTS = {
     "dataset_name": config.PREPARED_DATASET,
@@ -62,7 +62,7 @@ DEFAULTS = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task-name", default="train tfidf")
+    parser.add_argument("--task-name", default="обучение tfidf")
     parser.add_argument("--remote", action="store_true", help="enqueue and run on the agent")
     parser.add_argument("--queue", default=config.DEFAULT_QUEUE)
     for key, value in DEFAULTS.items():
@@ -92,7 +92,7 @@ def fit_sgd(clf: SGDClassifier, x_train, y_train, x_val, y_val, epochs: int, see
             proba = clf.predict_proba(x)[:, 1]
             logger.report_scalar("loss", split, value=log_loss(y, proba), iteration=epoch)
             acc = accuracy_score(y, proba >= 0.5)
-            logger.report_scalar("accuracy (epochs)", split, value=acc, iteration=epoch)
+            logger.report_scalar("accuracy по эпохам", split, value=acc, iteration=epoch)
 
 
 def evaluate(y_true, y_score) -> dict:
@@ -121,19 +121,25 @@ def report_plots(logger: Logger, model: OutputModel, y_true, y_score) -> None:
     ).T.round(4)
     matrix = confusion_matrix(y_true, y_pred)
     for target in (logger, model):
-        target.report_table("Classification report", "holdout", table_plot=table)
+        target.report_table("Отчёт классификации", "holdout", table_plot=table)
         target.report_confusion_matrix(
-            "Confusion matrix", "holdout", matrix=matrix, xlabels=NAMES, ylabels=NAMES
+            "Матрица ошибок",
+            "holdout",
+            matrix=matrix,
+            xaxis="предсказание",
+            yaxis="истинная метка",
+            xlabels=NAMES,
+            ylabels=NAMES,
         )
 
     fpr, tpr, _ = roc_curve(y_true, y_score)
     step = max(1, len(fpr) // 500)  # keep the plot light
     logger.report_scatter2d(
-        "ROC curve",
+        "ROC-кривая",
         "holdout",
         scatter=np.column_stack([fpr[::step], tpr[::step]]),
-        xaxis="false positive rate",
-        yaxis="true positive rate",
+        xaxis="доля ложноположительных (FPR)",
+        yaxis="доля истинноположительных (TPR)",
         mode="lines",
     )
 
@@ -148,29 +154,30 @@ def report_top_words(logger: Logger, vectorizer: TfidfVectorizer, clf, k: int = 
     order = np.argsort(weights)
     table = pd.DataFrame(
         {
-            "negative": vocab[order[:k]],
-            "negative_weight": weights[order[:k]].round(3),
-            "positive": vocab[order[::-1][:k]],
-            "positive_weight": weights[order[::-1][:k]].round(3),
+            "негативное слово": vocab[order[:k]],
+            "вес (нег.)": weights[order[:k]].round(3),
+            "позитивное слово": vocab[order[::-1][:k]],
+            "вес (поз.)": weights[order[::-1][:k]].round(3),
         }
     )
-    logger.report_table("Most informative words", "top", table_plot=table)
+    logger.report_table("Наиболее информативные слова", f"топ-{k}", table_plot=table)
 
 
 def report_samples(logger: Logger, texts: pd.Series, y_true, y_score) -> None:
     samples = pd.DataFrame(
         {
-            "review": texts.str.slice(0, 200).to_numpy(),
-            "true": np.array(NAMES)[y_true],
-            "predicted": np.array(NAMES)[(y_score >= 0.5).astype(int)],
-            "p_positive": np.round(y_score, 3),
+            "отзыв": texts.str.slice(0, 200).to_numpy(),
+            "истинная метка": np.array(NAMES)[y_true],
+            "предсказание": np.array(NAMES)[(y_score >= 0.5).astype(int)],
+            "P(позитивный)": np.round(y_score, 3),
         }
     )
-    logger.report_table("Samples", "random", table_plot=samples.sample(20, random_state=0))
-    wrong = samples[samples["true"] != samples["predicted"]]
-    margin = (wrong["p_positive"] - 0.5).abs()
+    title = "Примеры предсказаний (holdout)"
+    logger.report_table(title, "случайные", table_plot=samples.sample(20, random_state=0))
+    wrong = samples[samples["истинная метка"] != samples["предсказание"]]
+    margin = (wrong["P(позитивный)"] - 0.5).abs()
     logger.report_table(
-        "Samples", "most confident errors", table_plot=wrong.loc[margin.nlargest(20).index]
+        title, "самые уверенные ошибки", table_plot=wrong.loc[margin.nlargest(20).index]
     )
 
 
@@ -243,7 +250,7 @@ def main() -> None:
         tags=[params["model"], f"data-{data.version}"],
     )
     output_model.update_weights(weights_filename=str(model_path), auto_delete_file=False)
-    output_model.set_metadata("input", "cleaned review text (sentiment.text.review_text)")
+    output_model.set_metadata("input", "очищенный текст отзыва (sentiment.text.review_text)")
     output_model.set_metadata("dataset", f"{data.name} {data.version}")
     for name, value in hold_metrics.items():
         output_model.set_metadata(f"holdout_{name}", f"{value:.4f}")

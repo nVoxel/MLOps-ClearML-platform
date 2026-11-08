@@ -1,4 +1,4 @@
-"""Create or refresh the "Model comparison" report in ClearML Reports.
+"""Create or refresh the model comparison report in ClearML Reports.
 
 Collects every completed, non-archived training task of the project (hand
 runs and sweep clones), ranks them by validation F1 and writes a Markdown
@@ -14,7 +14,8 @@ from clearml.backend_api import Session
 
 from sentiment import config
 
-REPORT_NAME = "Model comparison"
+REPORT_NAME = "Сравнение моделей"
+OLD_REPORT_NAMES = ["Model comparison"]  # renamed in place if found
 COLUMNS = ["model", "data", "max_features", "ngram_max", "val_f1", "val_roc_auc"]
 COLUMNS += ["holdout_accuracy", "holdout_f1", "holdout_roc_auc", "experiment"]
 
@@ -53,6 +54,21 @@ def collect(web: str) -> pd.DataFrame:
     return frame.sort_values("val_f1", ascending=False).reset_index(drop=True)
 
 
+# Column headers as shown in the (Russian) report.
+HEADERS = {
+    "model": "модель",
+    "data": "версия данных",
+    "max_features": "max_features",
+    "ngram_max": "ngram_max",
+    "val_f1": "F1 (val)",
+    "val_roc_auc": "ROC AUC (val)",
+    "holdout_accuracy": "accuracy (holdout)",
+    "holdout_f1": "F1 (holdout)",
+    "holdout_roc_auc": "ROC AUC (holdout)",
+    "experiment": "эксперимент",
+}
+
+
 def render(frame: pd.DataFrame) -> str:
     metrics = [c for c in COLUMNS if c.startswith(("val_", "holdout_"))]
     shown = frame.copy()
@@ -64,31 +80,36 @@ def render(frame: pd.DataFrame) -> str:
     now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     return "\n".join(
         [
-            "# Amazon Reviews sentiment: model comparison",
+            "# Анализ тональности отзывов Amazon: сравнение моделей",
             "",
-            f"Generated {now} from {len(frame)} completed training runs.",
+            f"Сформирован {now} по {len(frame)} завершённым запускам обучения.",
             "",
-            "**Setup.** TF-IDF features on cleaned review text "
-            "(`sentiment.text.review_text`), trained on `train.parquet` of an "
-            f"`{config.PREPARED_DATASET}` version. Models are ranked by F1 on the "
-            "validation split; the fixed `amazon-reviews-holdout` set gives the "
-            "final, comparable score.",
+            "**Постановка.** Признаки TF-IDF по очищенному тексту отзыва "
+            "(`sentiment.text.review_text`), обучение на `train.parquet` версии "
+            f"датасета `{config.PREPARED_DATASET}`. Модели ранжируются по F1 на "
+            "валидационной выборке; итоговая сравнимая оценка — на фиксированной "
+            "отложенной выборке `amazon-reviews-holdout`.",
             "",
-            "## Best configuration",
+            "## Лучшая конфигурация",
             "",
-            f"- model: **{best['model']}**, data version {best['data']}, "
+            f"- модель: **{best['model']}**, версия данных {best['data']}, "
             f"max_features {best['max_features']}, ngram_max {best['ngram_max']}",
-            f"- validation F1 **{best['val_f1']:.4f}**, holdout F1 "
-            f"**{best['holdout_f1']:.4f}**, holdout ROC AUC {best['holdout_roc_auc']:.4f}",
-            f"- experiment: {best['experiment']}",
+            f"- F1 на validation **{best['val_f1']:.4f}**, F1 на holdout "
+            f"**{best['holdout_f1']:.4f}**, ROC AUC на holdout {best['holdout_roc_auc']:.4f}",
+            f"- эксперимент: {best['experiment']}",
             "",
-            "## Best run per model type",
+            "## Лучший запуск для каждого типа модели",
             "",
-            per_model.to_markdown(index=False),
+            per_model.rename(columns=HEADERS).to_markdown(index=False),
             "",
-            "## All runs",
+            "## Все запуски",
             "",
-            shown.to_markdown(index=False),
+            shown.rename(columns=HEADERS).to_markdown(index=False),
+            "",
+            "Модели: `logreg` — логистическая регрессия, `sgd` — линейная модель, "
+            "обучаемая стохастическим градиентным спуском по эпохам, `nb` — "
+            "complement naive Bayes. `max_features` — размер словаря TF-IDF, "
+            "`ngram_max` — максимальная длина n-грамм (2 = слова и пары слов).",
             "",
         ]
     )
@@ -103,11 +124,16 @@ def main() -> None:
     markdown = render(frame)
 
     project_id = Task.get_project_id(config.PROJECT)
-    existing = session.send_request(
-        "reports", "get_all_ex", json={"name": f"^{REPORT_NAME}$", "only_fields": ["id"]}
-    ).json()["data"]["tasks"]
+    existing = []
+    for name in [REPORT_NAME, *OLD_REPORT_NAMES]:
+        existing = session.send_request(
+            "reports", "get_all_ex", json={"name": f"^{name}$", "only_fields": ["id"]}
+        ).json()["data"]["tasks"]
+        if existing:
+            break
     if existing:
         report_id = existing[0]["id"]
+        session.send_request("reports", "update", json={"task": report_id, "name": REPORT_NAME})
     else:
         response = session.send_request(
             "reports", "create", json={"name": REPORT_NAME, "project": project_id}
