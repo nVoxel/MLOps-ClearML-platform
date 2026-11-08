@@ -55,6 +55,7 @@ infra/
   scripts/deploy-monitoring.sh        разворачивает пробы мониторинга и включает статистику эндпоинтов
   scripts/deploy-clearml-agent.sh     создаёт очереди, устанавливает / обновляет агентов
   scripts/rotate-agent-credentials.sh перевыпускает API-ключ агента
+  scripts/setup-telegram-egress.sh    туннель AmneziaWG только для подсетей Telegram
 sentiment/
   config.py                           имена проекта, датасетов, очередей и источника данных
   text.py                             очистка текста отзывов (только stdlib, переиспользуется в serving)
@@ -341,6 +342,23 @@ Auto-update: при публикации новой модели с именем
 лежат в `~/.mlops-secrets/telegram.env` (`TELEGRAM_BOT_TOKEN`,
 `TELEGRAM_CHAT_ID`); токен монтируется в Alertmanager из Secret и в values
 не попадает.
+
+Если провайдер блокирует Telegram, трафик до него идёт через туннель
+AmneziaWG:
+
+```bash
+./infra/scripts/setup-telegram-egress.sh
+```
+
+Скрипт берёт клиентский конфиг из `~/.mlops-secrets/amneziawg.conf` (в git
+не попадает), ставит AmneziaWG и поднимает интерфейс `awg0`
+(`awg-quick@awg0`, переживает перезагрузку). В туннель уходят только
+опубликованные подсети Telegram (`AllowedIPs` заменяется на них), остальной
+трафик узла и кластера — LAN, образы, GitHub, ClearML — идёт обычным
+маршрутом; DNS из конфига не применяется. Поды выходят в Telegram через
+таблицу маршрутизации узла (flannel делает masquerade), для пересылаемого
+трафика включено ограничение TCP MSS. Вместо туннеля можно задать
+HTTP/SOCKS5-прокси: `TELEGRAM_PROXY_URL` в `telegram.env`.
 
 Дашборд Grafana «Анализ тональности: мониторинг в продакшене» (папка
 «Тональность отзывов», он же домашний): трафик и задержки по эндпоинтам,
