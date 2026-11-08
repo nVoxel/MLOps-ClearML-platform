@@ -1,9 +1,17 @@
-"""Train a TF-IDF sentiment classifier on a ClearML dataset version.
+"""Train a TF-IDF sentiment classifier on a prepared ClearML dataset version.
 
-Everything the run depends on is a task parameter (dataset version, model
-type, hyperparameters), so the task can be cloned in the ClearML UI, edited
-and re-run on an agent. The holdout dataset is fixed, which keeps metrics
-comparable across dataset versions and models.
+Every setting is a command-line argument, which ClearML stores in the task's
+"Args" section. To run an experiment on the agent, either pass --remote, or
+clone a finished task in the UI, edit its Args and enqueue it to "default".
+
+Data: train.parquet / val.parquet from a version of amazon-reviews-prepared
+(output of the data preparation pipeline) for fitting and model selection,
+and the fixed holdout dataset for the final, comparable score.
+
+Logged to ClearML: parameters, dataset versions used, per-epoch curves (sgd),
+validation and holdout metrics, classification report, confusion matrix,
+ROC curve, most informative words, sample predictions, the most confident
+errors, and the fitted scikit-learn pipeline as a model.
 """
 
 import argparse
@@ -12,112 +20,166 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from clearml import OutputModel, Task
+from clearml import Logger, OutputModel, Task
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, SGDClassifier
 from sklearn.metrics import (
     accuracy_score,
     classification_report,
     confusion_matrix,
     f1_score,
+    log_loss,
+    precision_score,
+    recall_score,
     roc_auc_score,
+    roc_curve,
 )
 from sklearn.naive_bayes import ComplementNB
 from sklearn.pipeline import Pipeline
 
 from sentiment import config
-from sentiment.data.io import get_dataset, read_frame
+from sentiment.data.io import get_dataset, read_file, read_frame
+from sentiment.text import review_text
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+NAMES = list(config.LABELS)  # index == label id
 
 DEFAULTS = {
-    "dataset_name": config.RAW_DATASET,
+    "dataset_name": config.PREPARED_DATASET,
     "dataset_version": "",  # empty = latest finalized version
     "holdout_version": "1.0",
-    "model": "logreg",  # logreg | nb
+    "model": "logreg",  # logreg | nb | sgd
     "max_features": 50_000,
     "ngram_max": 2,
     "min_df": 2,
-    "C": 4.0,
-    "alpha": 0.5,
+    "C": 4.0,  # logreg: inverse regularization strength
+    "alpha": 0.5,  # nb: smoothing
+    "sgd_alpha": 1e-5,  # sgd: L2 regularization
+    "epochs": 15,  # sgd: passes over the training set
     "seed": 42,
 }
 
 
-def to_corpus(frame: pd.DataFrame) -> pd.Series:
-    return frame["title"].fillna("") + ". " + frame["text"].fillna("")
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task-name", default="train tfidf")
+    parser.add_argument("--remote", action="store_true", help="enqueue and run on the agent")
+    parser.add_argument("--queue", default=config.DEFAULT_QUEUE)
+    for key, value in DEFAULTS.items():
+        parser.add_argument(f"--{key}", type=type(value), default=value)
+    return parser.parse_args()
 
 
-def build_model(params: dict) -> Pipeline:
-    vectorizer = TfidfVectorizer(
-        max_features=int(params["max_features"]),
-        ngram_range=(1, int(params["ngram_max"])),
-        min_df=int(params["min_df"]),
-        sublinear_tf=True,
-        strip_accents="unicode",
-    )
+def make_classifier(params: dict):
+    seed = int(params["seed"])
     if params["model"] == "logreg":
-        classifier = LogisticRegression(
-            C=float(params["C"]), max_iter=1000, random_state=int(params["seed"])
-        )
-    elif params["model"] == "nb":
-        classifier = ComplementNB(alpha=float(params["alpha"]))
-    else:
-        raise ValueError(f"Unknown model: {params['model']}")
-    return Pipeline([("tfidf", vectorizer), ("clf", classifier)])
+        return LogisticRegression(C=float(params["C"]), max_iter=1000, random_state=seed)
+    if params["model"] == "nb":
+        return ComplementNB(alpha=float(params["alpha"]))
+    if params["model"] == "sgd":
+        return SGDClassifier(loss="log_loss", alpha=float(params["sgd_alpha"]), random_state=seed)
+    raise ValueError(f"Unknown model: {params['model']}")
 
 
-def report(task: Task, model: OutputModel, y_true, y_pred, y_score, texts: pd.Series) -> dict:
-    logger = task.get_logger()
-    names = list(config.LABELS)
+def fit_sgd(clf: SGDClassifier, x_train, y_train, x_val, y_val, epochs: int, seed: int, logger):
+    """Epoch-by-epoch training so loss and accuracy curves can be plotted."""
+    rng = np.random.default_rng(seed)
+    classes = np.array(sorted(config.LABELS.values()))
+    for epoch in range(1, epochs + 1):
+        order = rng.permutation(x_train.shape[0])
+        clf.partial_fit(x_train[order], y_train[order], classes=classes)
+        for split, x, y in (("train", x_train, y_train), ("val", x_val, y_val)):
+            proba = clf.predict_proba(x)[:, 1]
+            logger.report_scalar("loss", split, value=log_loss(y, proba), iteration=epoch)
+            acc = accuracy_score(y, proba >= 0.5)
+            logger.report_scalar("accuracy (epochs)", split, value=acc, iteration=epoch)
 
-    metrics = {
+
+def evaluate(y_true, y_score) -> dict:
+    y_pred = (y_score >= 0.5).astype(int)
+    return {
         "accuracy": accuracy_score(y_true, y_pred),
         "f1": f1_score(y_true, y_pred),
+        "precision": precision_score(y_true, y_pred),
+        "recall": recall_score(y_true, y_pred),
         "roc_auc": roc_auc_score(y_true, y_score),
+        "log_loss": log_loss(y_true, y_score),
     }
+
+
+def report_metrics(logger: Logger, split: str, metrics: dict) -> None:
     for name, value in metrics.items():
-        logger.report_single_value(name, float(value))
-        logger.report_scalar("holdout", name, value=float(value), iteration=0)
+        # Scalar "split/name" is what the UI compares and the sweep optimizes.
+        logger.report_scalar(split, name, value=float(value), iteration=0)
+        logger.report_single_value(f"{split}_{name}", float(value))
 
+
+def report_plots(logger: Logger, model: OutputModel, y_true, y_score) -> None:
+    y_pred = (y_score >= 0.5).astype(int)
     table = pd.DataFrame(
-        classification_report(y_true, y_pred, target_names=names, output_dict=True)
+        classification_report(y_true, y_pred, target_names=NAMES, output_dict=True)
     ).T.round(4)
-    logger.report_table("Classification report", "holdout", table_plot=table)
-    model.report_table("Classification report", "holdout", table_plot=table)
-
     matrix = confusion_matrix(y_true, y_pred)
     for target in (logger, model):
+        target.report_table("Classification report", "holdout", table_plot=table)
         target.report_confusion_matrix(
-            "Confusion matrix", "holdout", matrix=matrix, xlabels=names, ylabels=names
+            "Confusion matrix", "holdout", matrix=matrix, xlabels=NAMES, ylabels=NAMES
         )
 
+    fpr, tpr, _ = roc_curve(y_true, y_score)
+    step = max(1, len(fpr) // 500)  # keep the plot light
+    logger.report_scatter2d(
+        "ROC curve",
+        "holdout",
+        scatter=np.column_stack([fpr[::step], tpr[::step]]),
+        xaxis="false positive rate",
+        yaxis="true positive rate",
+        mode="lines",
+    )
+
+
+def report_top_words(logger: Logger, vectorizer: TfidfVectorizer, clf, k: int = 25) -> None:
+    """Words that push predictions hardest towards each class."""
+    if hasattr(clf, "coef_"):
+        weights = clf.coef_[0]
+    else:  # ComplementNB scores classes by X @ feature_log_prob_.T
+        weights = clf.feature_log_prob_[1] - clf.feature_log_prob_[0]
+    vocab = vectorizer.get_feature_names_out()
+    order = np.argsort(weights)
+    table = pd.DataFrame(
+        {
+            "negative": vocab[order[:k]],
+            "negative_weight": weights[order[:k]].round(3),
+            "positive": vocab[order[::-1][:k]],
+            "positive_weight": weights[order[::-1][:k]].round(3),
+        }
+    )
+    logger.report_table("Most informative words", "top", table_plot=table)
+
+
+def report_samples(logger: Logger, texts: pd.Series, y_true, y_score) -> None:
     samples = pd.DataFrame(
         {
-            "text": texts.str.slice(0, 200),
-            "true": pd.Series(y_true).map(dict(enumerate(names))).to_numpy(),
-            "predicted": pd.Series(y_pred).map(dict(enumerate(names))).to_numpy(),
+            "review": texts.str.slice(0, 200).to_numpy(),
+            "true": np.array(NAMES)[y_true],
+            "predicted": np.array(NAMES)[(y_score >= 0.5).astype(int)],
             "p_positive": np.round(y_score, 3),
         }
     )
     logger.report_table("Samples", "random", table_plot=samples.sample(20, random_state=0))
     wrong = samples[samples["true"] != samples["predicted"]]
-    confident_wrong = wrong.assign(margin=(wrong["p_positive"] - 0.5).abs())
+    margin = (wrong["p_positive"] - 0.5).abs()
     logger.report_table(
-        "Samples",
-        "most confident errors",
-        table_plot=confident_wrong.nlargest(20, "margin").drop(columns="margin"),
+        "Samples", "most confident errors", table_plot=wrong.loc[margin.nlargest(20).index]
     )
-    return metrics
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task-name", default="train tfidf")
-    for key, value in DEFAULTS.items():
-        parser.add_argument(f"--{key}", type=type(value), default=value)
+    args = parse_args()
+    params = {key: getattr(args, key) for key in DEFAULTS}
 
-    # ClearML captures argparse arguments in the task's "Args" section; when a
-    # cloned task runs on an agent, values edited in the UI replace these.
-    args = parser.parse_args()
+    # Agent task pods install exactly the versions locked in uv.lock.
+    Task.force_requirements_env_freeze(requirements_file=str(REPO_ROOT / "requirements.txt"))
     task = Task.init(
         project_name=config.PROJECT,
         task_name=args.task_name,
@@ -128,22 +190,48 @@ def main() -> None:
         # metadata); stop ClearML from also auto-registering joblib.dump().
         auto_connect_frameworks={"scikit": False, "joblib": False},
     )
-    params = {key: getattr(args, key) for key in DEFAULTS}
+    if args.remote:
+        # Stops here locally; the agent re-runs the script from the start.
+        task.execute_remotely(queue_name=args.queue, exit_process=True)
 
-    train_ds = get_dataset(params["dataset_name"], params["dataset_version"], alias="train")
+    logger = task.get_logger()
+    data = get_dataset(params["dataset_name"], params["dataset_version"], alias="train")
     holdout_ds = get_dataset(config.HOLDOUT_DATASET, params["holdout_version"], alias="holdout")
-    train = read_frame(train_ds)
+    train = read_file(data, "train.parquet")
+    val = read_file(data, "val.parquet")
     holdout = read_frame(holdout_ds)
-    task.add_tags([f"data-{train_ds.version}", params["model"]])
-    print(f"train: {train_ds.name} {train_ds.version} ({len(train)} rows)")
-    print(f"holdout: {holdout_ds.name} {holdout_ds.version} ({len(holdout)} rows)")
+    holdout_text = pd.Series(
+        [review_text(t, b) for t, b in zip(holdout["title"], holdout["text"], strict=True)]
+    )
+    task.add_tags([params["model"], f"data-{data.version}"])
+    print(f"data: {data.name} {data.version}: train {len(train)}, val {len(val)}")
+    print(f"holdout: {holdout_ds.name} {holdout_ds.version}: {len(holdout)}")
 
-    pipeline = build_model(params)
-    pipeline.fit(to_corpus(train), train["label"])
+    vectorizer = TfidfVectorizer(
+        max_features=int(params["max_features"]),
+        ngram_range=(1, int(params["ngram_max"])),
+        min_df=int(params["min_df"]),
+        sublinear_tf=True,
+    )
+    x_train = vectorizer.fit_transform(train["review"])
+    x_val = vectorizer.transform(val["review"])
+    x_hold = vectorizer.transform(holdout_text)
+    y_train = train["label"].to_numpy()
+    y_val = val["label"].to_numpy()
+    y_hold = holdout["label"].to_numpy()
 
-    holdout_text = to_corpus(holdout)
-    y_pred = pipeline.predict(holdout_text)
-    y_score = pipeline.predict_proba(holdout_text)[:, 1]
+    clf = make_classifier(params)
+    if params["model"] == "sgd":
+        fit_sgd(clf, x_train, y_train, x_val, y_val, int(params["epochs"]), params["seed"], logger)
+    else:
+        clf.fit(x_train, y_train)
+
+    pipeline = Pipeline([("tfidf", vectorizer), ("clf", clf)])
+    val_metrics = evaluate(y_val, clf.predict_proba(x_val)[:, 1])
+    hold_score = clf.predict_proba(x_hold)[:, 1]
+    hold_metrics = evaluate(y_hold, hold_score)
+    report_metrics(logger, "val", val_metrics)
+    report_metrics(logger, "holdout", hold_metrics)
 
     model_path = Path("model.pkl")
     joblib.dump(pipeline, model_path, compress=3)
@@ -152,15 +240,19 @@ def main() -> None:
         name=f"tfidf-{params['model']}",
         framework="ScikitLearn",
         label_enumeration=config.LABELS,
-        tags=[params["model"], f"data-{train_ds.version}"],
+        tags=[params["model"], f"data-{data.version}"],
     )
     output_model.update_weights(weights_filename=str(model_path), auto_delete_file=False)
+    output_model.set_metadata("input", "cleaned review text (sentiment.text.review_text)")
+    output_model.set_metadata("dataset", f"{data.name} {data.version}")
+    for name, value in hold_metrics.items():
+        output_model.set_metadata(f"holdout_{name}", f"{value:.4f}")
 
-    metrics = report(task, output_model, holdout["label"].to_numpy(), y_pred, y_score, holdout_text)
-    output_model.set_metadata("dataset_version", train_ds.version)
-    for name, value in metrics.items():
-        output_model.set_metadata(name, f"{value:.4f}")
-    print({k: round(v, 4) for k, v in metrics.items()})
+    report_plots(logger, output_model, y_hold, hold_score)
+    report_top_words(logger, vectorizer, clf)
+    report_samples(logger, holdout_text, y_hold, hold_score)
+    print("val:", {k: round(v, 4) for k, v in val_metrics.items()})
+    print("holdout:", {k: round(v, 4) for k, v in hold_metrics.items()})
 
 
 if __name__ == "__main__":

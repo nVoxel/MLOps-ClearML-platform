@@ -32,6 +32,14 @@ def get_dataset(name: str, version: str | None = None, alias: str | None = None)
     )
 
 
+def read_file(dataset: Dataset, name: str) -> pd.DataFrame:
+    """Read one parquet file (e.g. "train.parquet") of a dataset version."""
+    path = Path(dataset.get_local_copy()) / name
+    if not path.is_file():
+        raise FileNotFoundError(f"{name} not found in dataset {dataset.id}")
+    return pd.read_parquet(path)
+
+
 def read_frame(dataset: Dataset) -> pd.DataFrame:
     """Concatenate every parquet file of a dataset version, parents included."""
     root = Path(dataset.get_local_copy())
