@@ -13,7 +13,7 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 | 6 | Обучение модели, логирование метрик, примеров и моделей, удалённый запуск на агенте | готово |
 | 7 | ClearML Serving и интерфейс на Streamlit | готово |
 | 8 | Triton Inference Server, стратегии деплоя (canary, A/B, blue-green, auto-update) | готово |
-| 9 | Мониторинг модели в продакшене, алерты, метрики качества и производительности | запланировано |
+| 9 | Мониторинг модели в продакшене, алерты, метрики качества и производительности | готово |
 
 ## Окружение
 
@@ -28,8 +28,8 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 | API модели, продакшен (маршрутизация) | http://192.168.1.15:30090/serve/sentiment_live |
 | API модели: scikit-learn / Triton | http://192.168.1.15:30090/serve/sentiment, `/sentiment_triton` |
 | Интерфейс Streamlit | http://192.168.1.15:30501 |
-| Prometheus | http://192.168.1.15:30909 |
-| Grafana | http://192.168.1.15:30030 |
+| Prometheus (метрики, правила алертов) | http://192.168.1.15:30909 |
+| Grafana (дашборд «Анализ тональности: мониторинг в продакшене», просмотр без логина) | http://192.168.1.15:30030 |
 
 ## Структура репозитория
 
@@ -40,6 +40,11 @@ infra/
   helm/clearml-serving/values.yaml    ClearML Serving: inference, statistics, Kafka, Prometheus, Grafana
   k8s/serving-nodeport.yaml           NodePort для API модели
   k8s/ui.yaml                         Deployment и Service интерфейса Streamlit
+  k8s/monitoring.yaml                 проба качества (CronJob), генератор нагрузки, Services метрик
+  helm/clearml-serving/values-monitoring.yaml  scrape-джобы, правила записи и алертов, Alertmanager, Grafana
+  helm/clearml-serving/values-telegram.template.yaml  получатель алертов Telegram
+  monitoring/grafana/                 дашборд Grafana (JSON)
+  images/sentiment-monitor/           образ проб мониторинга
   images/clearml-k8s-glue/            образ glue: clearml-agent 3.x на Python 3.11
   scripts/gen-clearml-secrets.sh      генерирует ключи сервера и логин веб-интерфейса на хосте
   scripts/deploy-clearml.sh           устанавливает / обновляет ClearML Server
@@ -47,6 +52,7 @@ infra/
   scripts/build-glue-image.sh         собирает образ glue
   scripts/deploy-clearml-serving.sh   создаёт сервис ClearML Serving и разворачивает чарт
   scripts/deploy-ui.sh                собирает и разворачивает интерфейс Streamlit
+  scripts/deploy-monitoring.sh        разворачивает пробы мониторинга и включает статистику эндпоинтов
   scripts/deploy-clearml-agent.sh     создаёт очереди, устанавливает / обновляет агентов
   scripts/rotate-agent-credentials.sh перевыпускает API-ключ агента
 sentiment/
@@ -61,6 +67,8 @@ sentiment/
   serving/deploy_model.py             публикует модель и регистрирует её в ClearML Serving (custom / triton)
   serving/export_onnx.py              экспорт классификатора в ONNX для Triton со сверкой
   serving/strategy.py                 стратегии деплоя: canary, A/B, blue-green, auto-update, проверка трафика
+  monitoring/setup_metrics.py         включает статистику запросов ClearML Serving по эндпоинтам
+  monitoring/probe.py                 проба качества и генератор нагрузки (с имитацией дрейфа)
 serving/sentiment_endpoint/           код эндпоинта scikit-learn (движок custom)
 serving/sentiment_triton/             код эндпоинта Triton (TF-IDF в preprocess, ONNX в Triton)
 ui/                                   интерфейс Streamlit (app.py, Dockerfile)
@@ -283,6 +291,71 @@ Auto-update: при публикации новой модели с именем
 `sentiment_auto_live` сразу даёт ей 10 % трафика (rolling-обновление без
 ручной регистрации). Схема маршрутизации видна на графике задачи сервиса
 «Amazon Reviews serving» (проект DevOps) в веб-интерфейсе ClearML.
+
+## Мониторинг в продакшене
+
+```bash
+./infra/scripts/deploy-clearml-serving.sh   # Prometheus, Alertmanager, Pushgateway, Grafana
+./infra/scripts/deploy-monitoring.sh        # пробы, генератор нагрузки, статистика эндпоинтов
+```
+
+Откуда берутся метрики:
+
+| Источник | Что измеряет |
+|---|---|
+| сервис статистики ClearML Serving (Kafka -> Prometheus) | по каждому эндпоинту: число запросов, задержка на сервере, и значения, которые отдаёт код эндпоинта: `p_positive`, доля позитивных предсказаний, длина отзыва в словах |
+| Triton (`:8002/metrics`) | инференсы, ошибки, время в очереди и вычислений, размер динамического батча |
+| генератор нагрузки `sentiment-load` | постоянный трафик 2 запроса/с на `sentiment_live`, метрики с точки зрения клиента: статус, движок и модель ответа, задержка |
+| проба качества `sentiment-quality-probe` (CronJob, раз в 10 минут) | 320 размеченных отзывов из holdout через `sentiment_live`; accuracy и F1 по каждой ответившей модели -> Pushgateway |
+
+Метки на реальном трафике неизвестны, поэтому качество в продакшене меряется
+пробой на размеченной контрольной выборке, а без меток — по косвенным
+признакам дрейфа: доле позитивных предсказаний (на обучении 0.503) и доле
+очень коротких отзывов, не длиннее 25 слов (на обучении 6 %).
+
+Имена метрик сервиса статистики имеют вид `<эндпоинт>:<переменная>`;
+при сборе Prometheus переписывает их в `serving_<переменная>{endpoint="..."}`,
+чтобы один запрос охватывал все эндпоинты, включая новые версии auto-update.
+Гистограммы ClearML Serving не накопительные (каждая корзина считает только
+свои наблюдения, а `_sum` хранит число наблюдений), поэтому правила записи
+сначала собирают накопительные корзины для `histogram_quantile`, а средние
+считают по корзинам. Проба качества шлёт по одному отзыву на запрос, чтобы
+серверная задержка была сравнима с живым трафиком.
+
+Правила алертов (Prometheus -> Alertmanager, тексты на русском):
+
+| Алерт | Условие | Уровень |
+|---|---|---|
+| `SentimentHighLatency` | p95 задержки эндпоинта > 250 мс 5 минут | warning |
+| `SentimentErrors` | доля неуспешных запросов > 5 % 3 минуты | critical |
+| `SentimentNoTraffic` | нет запросов 10 минут | warning |
+| `SentimentPredictionDrift` | доля позитивных предсказаний за 15 минут отличается от 0.50 больше чем на 0.15 | warning |
+| `SentimentInputDrift` | доля отзывов не длиннее 25 слов за 15 минут > 30 % (на обучении 6 %) | warning |
+| `SentimentQualityDrop` | accuracy на контрольной выборке < 0.88 | critical |
+| `SentimentQualityProbeStale` | проба качества не проходила 30 минут | warning |
+| `TritonInferenceFailures` | ошибки инференса в Triton | warning |
+| `MonitoringTargetDown` | недоступен источник метрик | critical |
+
+Уведомления: Alertmanager отправляет алерты и их разрешение в Telegram
+(шаблон `telegram.ru` в `values-monitoring.yaml`). Токен бота и id чата
+лежат в `~/.mlops-secrets/telegram.env` (`TELEGRAM_BOT_TOKEN`,
+`TELEGRAM_CHAT_ID`); токен монтируется в Alertmanager из Secret и в values
+не попадает.
+
+Дашборд Grafana «Анализ тональности: мониторинг в продакшене» (папка
+«Тональность отзывов», он же домашний): трафик и задержки по эндпоинтам,
+распределение трафика по движкам (видны canary / blue-green), доля ошибок,
+accuracy и F1 пробы качества по эндпоинтам и моделям, дрейф предсказаний и
+входных данных,
+гистограмма `P(позитивный)`, метрики Triton и список активных алертов.
+
+Имитация дрейфа для проверки алертов:
+
+```bash
+kubectl -n clearml-serving set env deployment/sentiment-load DRIFT=negative  # только негативные отзывы
+kubectl -n clearml-serving set env deployment/sentiment-load DRIFT=short     # только заголовки
+kubectl -n clearml-serving set env deployment/sentiment-load DRIFT=none      # обычный трафик
+```
 
 ## Интерфейс Streamlit
 

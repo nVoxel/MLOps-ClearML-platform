@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Install or upgrade ClearML Serving (inference, statistics, Kafka,
-# Prometheus, Grafana) into the "clearml-serving" namespace.
+# Install or upgrade ClearML Serving (inference, Triton, statistics, Kafka,
+# Prometheus, Alertmanager, Pushgateway, Grafana) into "clearml-serving".
 #
 # Creates on first run, outside git:
 #   - the ClearML serving control task ("Amazon Reviews serving"), whose id is
 #     stored in $SECRETS_DIR/serving.env as CLEARML_SERVING_TASK_ID
 #   - a random Grafana admin password in $SECRETS_DIR/grafana.env
+# Optional: $SECRETS_DIR/telegram.env (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
+# switches the Alertmanager receiver to Telegram.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -44,6 +46,24 @@ kubectl -n "$NAMESPACE" create secret generic grafana-admin \
   --from-literal=admin-password="$GRAFANA_ADMIN_PASSWORD" \
   --dry-run=client -o yaml | kubectl apply -f -
 
+# Grafana dashboards are provisioned from this ConfigMap.
+kubectl -n "$NAMESPACE" create configmap sentiment-dashboards \
+  --from-file="$REPO_ROOT/infra/monitoring/grafana/" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+extra_values=()
+if [[ -f "$SECRETS_DIR/telegram.env" ]]; then
+  # shellcheck disable=SC1091
+  . "$SECRETS_DIR/telegram.env"
+  kubectl -n "$NAMESPACE" create secret generic alertmanager-telegram \
+    --from-literal=bot_token="$TELEGRAM_BOT_TOKEN" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  telegram_values="$SECRETS_DIR/alertmanager-telegram.values.yaml"
+  sed "s/__CHAT_ID__/$TELEGRAM_CHAT_ID/" \
+    "$REPO_ROOT/infra/helm/clearml-serving/values-telegram.template.yaml" >"$telegram_values"
+  extra_values+=(-f "$telegram_values")
+fi
+
 helm repo add clearml https://clearml.github.io/clearml-helm-charts >/dev/null 2>&1 || true
 helm repo update clearml >/dev/null
 
@@ -53,7 +73,8 @@ helm upgrade --install clearml-serving clearml/clearml-serving \
   --namespace "$NAMESPACE" \
   --version "$CHART_VERSION" \
   -f "$REPO_ROOT/infra/helm/clearml-serving/values.yaml" \
-  ${SERVING_EXTRA_VALUES:+-f "$SERVING_EXTRA_VALUES"} \
+  -f "$REPO_ROOT/infra/helm/clearml-serving/values-monitoring.yaml" \
+  "${extra_values[@]}" \
   --set-string clearml.apiAccessKey="$CLEARML_AGENT_ACCESS_KEY" \
   --set-string clearml.apiSecretKey="$CLEARML_AGENT_SECRET_KEY" \
   --set-string clearml.servingTaskId="$CLEARML_SERVING_TASK_ID" \

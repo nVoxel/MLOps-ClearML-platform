@@ -1,0 +1,112 @@
+# Monitoring workloads next to ClearML Serving.
+#   - quality probe: every 10 minutes scores a labeled holdout sample through
+#     the production URL and each real endpoint, one review per request so
+#     server latency stays comparable with live traffic; pushes accuracy / F1
+#     to the Pushgateway
+#   - load generator: steady synthetic traffic with client-side metrics
+#   - extra Services so Prometheus can scrape Triton and the load generator
+# Image built on the node by infra/scripts/deploy-monitoring.sh (no registry).
+# Secret "clearml-api-creds" (ClearML API keys) is created by the same script.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sentiment-quality-probe
+  namespace: clearml-serving
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: sentiment-quality-probe
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: probe
+              image: localhost/sentiment-monitor:0.1.0
+              imagePullPolicy: Never
+              args: ["quality", "--endpoint", "sentiment_live,sentiment,sentiment_triton", "-n", "320", "--batch", "1"]
+              envFrom:
+                - secretRef:
+                    name: clearml-api-creds
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 256Mi
+                limits:
+                  memory: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentiment-load
+  namespace: clearml-serving
+  labels:
+    app: sentiment-load
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sentiment-load
+  template:
+    metadata:
+      labels:
+        app: sentiment-load
+    spec:
+      containers:
+        - name: load
+          image: localhost/sentiment-monitor:0.1.0
+          imagePullPolicy: Never
+          args: ["load"]
+          env:
+            - name: ENDPOINT
+              value: sentiment_live
+            - name: RPS
+              value: "2"
+            - name: DRIFT  # none | negative | short
+              value: none
+          envFrom:
+            - secretRef:
+                name: clearml-api-creds
+          ports:
+            - name: metrics
+              containerPort: 9100
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentiment-load-metrics
+  namespace: clearml-serving
+spec:
+  selector:
+    app: sentiment-load
+  ports:
+    - name: metrics
+      port: 9100
+      targetPort: 9100
+---
+# The chart's Triton Service only exposes gRPC; Triton metrics live on 8002.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clearml-serving-triton-metrics
+  namespace: clearml-serving
+spec:
+  selector:
+    clearml.serving.service: clearml-serving-triton
+  ports:
+    - name: metrics
+      port: 8002
+      targetPort: 8002

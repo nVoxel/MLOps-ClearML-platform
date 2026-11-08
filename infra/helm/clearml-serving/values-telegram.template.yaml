@@ -1,0 +1,19 @@
+# Alertmanager -> Telegram. Rendered by deploy-clearml-serving.sh when
+# ~/.mlops-secrets/telegram.env exists (__CHAT_ID__ replaced with the chat id);
+# the bot token is mounted from the Secret "alertmanager-telegram".
+prometheus:
+  alertmanager:
+    extraSecretMounts:
+      - name: telegram
+        mountPath: /etc/alertmanager/secrets
+        secretName: alertmanager-telegram
+        readOnly: true
+    config:
+      receivers:
+        - name: default
+          telegram_configs:
+            - bot_token_file: /etc/alertmanager/secrets/bot_token
+              chat_id: __CHAT_ID__
+              parse_mode: HTML
+              send_resolved: true
+              message: '{{ template "telegram.ru" . }}'

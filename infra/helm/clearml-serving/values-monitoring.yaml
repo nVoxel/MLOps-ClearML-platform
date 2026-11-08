@@ -1,0 +1,255 @@
+# Production monitoring on top of the clearml-serving chart: scrape jobs,
+# recording + alerting rules, Pushgateway, Alertmanager and Grafana dashboards.
+# Applied together with values.yaml by infra/scripts/deploy-clearml-serving.sh.
+# The Telegram receiver (bot token, chat id) is added at deploy time from
+# ~/.mlops-secrets/telegram.env when it exists.
+
+prometheus:
+  prometheus-pushgateway:
+    enabled: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+
+  # Replaces the chart's single statistics job.
+  extraScrapeConfigs: |
+    # clearml-serving statistics: metric names are "<endpoint>:<variable>"
+    # (e.g. "sentiment_triton:_latency_bucket"). Rewrite them to
+    # serving_<variable>{endpoint="<endpoint>"} so one query covers all endpoints.
+    - job_name: serving-statistics
+      static_configs:
+        - targets: ["clearml-serving-statistics:9999"]
+      metric_relabel_configs:
+        - source_labels: [__name__]
+          regex: "([a-zA-Z0-9_]+):_?(.+)"
+          target_label: endpoint
+          replacement: "$1"
+        - source_labels: [__name__]
+          regex: "([a-zA-Z0-9_]+):_?(.+)"
+          target_label: __name__
+          replacement: "serving_$2"
+    - job_name: triton
+      static_configs:
+        - targets: ["clearml-serving-triton-metrics:8002"]
+    - job_name: sentiment-load
+      static_configs:
+        - targets: ["sentiment-load-metrics:9100"]
+    - job_name: pushgateway
+      honor_labels: true
+      static_configs:
+        - targets: ["clearml-serving-prometheus-pushgateway:9091"]
+
+  serverFiles:
+    recording_rules.yml:
+      groups:
+        - name: sentiment-serving
+          rules:
+            - record: endpoint:serving_requests:rate5m
+              expr: sum by (endpoint) (rate(serving_count_total[5m]))
+            # clearml-serving's histograms are NOT cumulative: every bucket
+            # counts only the observations in its own bin, and _sum holds the
+            # number of observations, not their total. Rebuild cumulative
+            # buckets for histogram_quantile, and weight bins for averages.
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005"}[5m])), "le", "0.005", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01"}[5m])), "le", "0.01", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025"}[5m])), "le", "0.025", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05"}[5m])), "le", "0.05", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075"}[5m])), "le", "0.075", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1"}[5m])), "le", "0.1", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1|0.25"}[5m])), "le", "0.25", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1|0.25|0.5"}[5m])), "le", "0.5", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1|0.25|0.5|0.75"}[5m])), "le", "0.75", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1|0.25|0.5|0.75|1.0"}[5m])), "le", "1.0", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1|0.25|0.5|0.75|1.0|2.5"}[5m])), "le", "2.5", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1|0.25|0.5|0.75|1.0|2.5|5.0"}[5m])), "le", "5.0", "", "")
+            - record: endpoint:serving_latency_cumulative:rate5m
+              expr: label_replace(sum by (endpoint) (rate(serving_latency_bucket{le=~"0.005|0.01|0.025|0.05|0.075|0.1|0.25|0.5|0.75|1.0|2.5|5.0|\\+Inf"}[5m])), "le", "+Inf", "", "")
+            - record: endpoint:serving_latency_seconds:p95_5m
+              expr: histogram_quantile(0.95, endpoint:serving_latency_cumulative:rate5m)
+            # Share of positive predictions (bins weighted by their upper bound;
+            # exact for single-review requests, whose share is 0 or 1).
+            - record: sentiment:positive_share:avg15m
+              expr: >-
+                (
+                  0.25 * sum(rate(serving_positive_share_bucket{le="0.25"}[15m]))
+                  + 0.5 * sum(rate(serving_positive_share_bucket{le="0.5"}[15m]))
+                  + 0.75 * sum(rate(serving_positive_share_bucket{le="0.75"}[15m]))
+                  + sum(rate(serving_positive_share_bucket{le="1.0"}[15m]))
+                ) / sum(rate(serving_positive_share_bucket[15m]))
+            # Share of short inputs (<= 25 words); 6 % in the training data.
+            - record: sentiment:short_review_share:15m
+              expr: >-
+                sum(rate(serving_review_words_bucket{le=~"0.0|10.0|25.0"}[15m]))
+                / sum(rate(serving_review_words_bucket[15m]))
+            - record: sentiment:client_error_ratio:rate5m
+              expr: >-
+                (sum(rate(sentiment_client_requests_total{status!="200"}[5m])) or vector(0))
+                / sum(rate(sentiment_client_requests_total[5m]))
+
+    alerting_rules.yml:
+      groups:
+        - name: sentiment-alerts
+          rules:
+            - alert: SentimentHighLatency
+              expr: endpoint:serving_latency_seconds:p95_5m > 0.25
+              for: 5m
+              labels:
+                severity: warning
+              annotations:
+                summary: "Высокая задержка эндпоинта {{ $labels.endpoint }}"
+                description: "p95 задержки на сервере {{ $value | humanizeDuration }} (порог 250 мс) дольше 5 минут."
+            - alert: SentimentErrors
+              expr: sentiment:client_error_ratio:rate5m > 0.05
+              for: 3m
+              labels:
+                severity: critical
+              annotations:
+                summary: "Ошибки при обращении к модели"
+                description: "Доля неуспешных запросов генератора нагрузки {{ $value | humanizePercentage }} (порог 5 %)."
+            - alert: SentimentNoTraffic
+              expr: sum(endpoint:serving_requests:rate5m) == 0 or absent(serving_count_total)
+              for: 10m
+              labels:
+                severity: warning
+              annotations:
+                summary: "Нет трафика на эндпоинты модели"
+                description: "Сервис статистики не видит запросов 10 минут: проверьте инференс, Kafka и генератор нагрузки."
+            - alert: SentimentPredictionDrift
+              expr: abs(sentiment:positive_share:avg15m - 0.5) > 0.15
+              for: 10m
+              labels:
+                severity: warning
+              annotations:
+                summary: "Сдвиг распределения предсказаний"
+                description: "Доля позитивных предсказаний за 15 минут {{ $value | printf \"%.2f\" }} от базовой 0.50 (на обучении 0.503); допуск ±0.15."
+            - alert: SentimentInputDrift
+              expr: sentiment:short_review_share:15m > 0.3
+              for: 10m
+              labels:
+                severity: warning
+              annotations:
+                summary: "Сдвиг входных данных: короткие отзывы"
+                description: "Доля отзывов не длиннее 25 слов за 15 минут {{ $value | humanizePercentage }} (в обучающих данных 6 %, порог 30 %)."
+            - alert: SentimentQualityDrop
+              # Only samples of 100+ reviews: a 10 % canary share of one probe
+              # run is too small to judge.
+              expr: >-
+                min by (endpoint, engine, model) (
+                  sentiment_probe_accuracy and on (endpoint, engine, model) sentiment_probe_reviews >= 100
+                ) < 0.88
+              labels:
+                severity: critical
+              annotations:
+                summary: "Падение качества модели {{ $labels.engine }} {{ $labels.model }}"
+                description: "Accuracy на контрольной выборке {{ $value | printf \"%.3f\" }} (на holdout при обучении 0.918, порог 0.88)."
+            - alert: SentimentQualityProbeStale
+              expr: time() - max(sentiment_probe_last_success_timestamp_seconds) > 1800
+              labels:
+                severity: warning
+              annotations:
+                summary: "Контроль качества не выполняется"
+                description: "Последний успешный запуск пробы качества был {{ $value | humanizeDuration }} назад (ожидается раз в 10 минут)."
+            - alert: TritonInferenceFailures
+              expr: sum by (model) (increase(nv_inference_request_failure[5m])) > 0
+              labels:
+                severity: warning
+              annotations:
+                summary: "Ошибки инференса в Triton ({{ $labels.model }})"
+                description: "{{ $value | printf \"%.0f\" }} неуспешных запросов к модели в Triton за 5 минут."
+            - alert: MonitoringTargetDown
+              expr: up{job=~"serving-statistics|triton|sentiment-load|pushgateway"} == 0
+              for: 3m
+              labels:
+                severity: critical
+              annotations:
+                summary: "Недоступен источник метрик {{ $labels.job }}"
+                description: "Prometheus не может собрать метрики {{ $labels.job }} ({{ $labels.instance }}) 3 минуты."
+
+  alertmanager:
+    enabled: true
+    image:
+      tag: v0.27.0  # bot_token_file for the Telegram receiver needs >= 0.26
+    persistence:
+      size: 1Gi
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+    config:
+      global:
+        resolve_timeout: 5m
+      templates:
+        - /etc/alertmanager/*.tmpl
+      route:
+        receiver: default
+        group_by: [alertname, endpoint]
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 4h
+      receivers:
+        - name: default
+    templates:
+      telegram.tmpl: |-
+        {{ define "telegram.ru" }}
+        {{- range .Alerts -}}
+        {{ if eq .Status "firing" }}🔴 <b>{{ .Annotations.summary }}</b>{{ else }}✅ <b>Решено: {{ .Annotations.summary }}</b>{{ end }}
+        {{ .Annotations.description }}
+        Уровень: {{ .Labels.severity }} · {{ .Labels.alertname }}
+        {{ end -}}
+        {{ end }}
+
+grafana:
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          url: http://clearml-serving-prometheus-server
+          access: proxy
+          isDefault: true
+        - name: Alertmanager
+          uid: alertmanager
+          type: alertmanager
+          url: http://clearml-serving-alertmanager:9093
+          access: proxy
+          jsonData:
+            implementation: prometheus
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: sentiment
+          folder: "Тональность отзывов"
+          type: file
+          disableDeletion: true
+          options:
+            path: /var/lib/grafana/dashboards/sentiment
+  dashboardsConfigMaps:
+    sentiment: sentiment-dashboards
+  grafana.ini:
+    # Read-only dashboards without a login for the reviewer (LAN only);
+    # changes still need the admin account.
+    auth.anonymous:
+      enabled: true
+      org_role: Viewer
+    dashboards:
+      default_home_dashboard_path: /var/lib/grafana/dashboards/sentiment/sentiment-dashboard.json
