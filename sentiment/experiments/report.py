@@ -108,14 +108,17 @@ def main() -> None:
     ).json()["data"]["tasks"]
     if existing:
         report_id = existing[0]["id"]
-        session.send_request("reports", "update", json={"task": report_id, "report": markdown})
     else:
         response = session.send_request(
-            "reports",
-            "create",
-            json={"name": REPORT_NAME, "project": project_id, "report": markdown},
+            "reports", "create", json={"name": REPORT_NAME, "project": project_id}
         ).json()
         report_id = response["data"]["id"]
+    # "report" on create is only a template; the content is set by update.
+    response = session.send_request(
+        "reports", "update", json={"task": report_id, "report": markdown}
+    ).json()
+    if response["meta"]["result_code"] != 200:
+        raise SystemExit(f"Report update failed: {response['meta']['result_msg']}")
     print(f"Report: {web}/reports/{project_id}/{report_id}")
     print(frame.head(5).drop(columns="experiment").round(4).to_string(index=False))
 
