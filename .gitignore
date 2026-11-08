@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Data and model artifacts (versioned in ClearML, not git)
+data/
+*.parquet
+*.pkl
+*.joblib
+*.onnx
+
+# Local secrets and environment
+.env
+.env.*
+!.env.example
+*.secret.yaml
+clearml.conf
+.mlops-secrets/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

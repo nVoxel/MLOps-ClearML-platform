@@ -1,0 +1,94 @@
+# ClearML server on a single-node k3s cluster.
+# Chart: clearml/clearml (https://github.com/clearml/clearml-helm-charts)
+#
+# Secrets (API keys, web login) are NOT stored here. They are generated on the
+# cluster host by infra/scripts/gen-clearml-secrets.sh and passed as an extra
+# values file plus a Kubernetes Secret.
+
+clearml:
+  cookieName: clearml-token-k8s
+  # Shown in the web UI "create credentials" dialog; must be reachable from
+  # laptops on the LAN and from pods (node IP + NodePort works for both).
+  clientConfigurationApiUrl: http://192.168.1.15:30008
+  clientConfigurationFilesUrl: http://192.168.1.15:30081
+
+apiserver:
+  # apiserver.conf (fixed users) + secure.conf (services agent credentials)
+  existingAdditionalConfigsSecret: clearml-apiserver-config
+  processes:
+    count: 4
+  service:
+    type: NodePort
+    nodePort: 30008
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 2000m
+      memory: 1536Mi
+
+fileserver:
+  service:
+    type: NodePort
+    nodePort: 30081
+  storage:
+    data:
+      size: 30Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+webserver:
+  service:
+    type: NodePort
+    nodePort: 30080
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+
+dragonfly:
+  storage:
+    requests: 2Gi
+  extraArgs:
+    - --proactor_threads=2
+    - --maxmemory=1gb
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1536Mi
+
+mongodb:
+  persistence:
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1536Mi
+
+elasticsearch:
+  esJavaOpts: "-Xmx1g -Xms1g"
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1536Mi
+    limits:
+      cpu: 2000m
+      memory: 2560Mi
+  volumeClaimTemplate:
+    accessModes: ["ReadWriteOnce"]
+    resources:
+      requests:
+        storage: 15Gi
