@@ -1,0 +1,53 @@
+# Streamlit UI for the sentiment endpoint. The image is built on the node by
+# infra/scripts/build-image.sh (no registry), hence imagePullPolicy: Never.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentiment-ui
+  namespace: clearml-serving
+  labels:
+    app: sentiment-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sentiment-ui
+  template:
+    metadata:
+      labels:
+        app: sentiment-ui
+    spec:
+      containers:
+        - name: ui
+          image: localhost/sentiment-ui:0.1.0
+          imagePullPolicy: Never
+          env:
+            - name: SERVING_URL
+              value: http://clearml-serving-inference.clearml-serving:8080/serve/sentiment
+          ports:
+            - containerPort: 8501
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentiment-ui
+  namespace: clearml-serving
+spec:
+  type: NodePort
+  selector:
+    app: sentiment-ui
+  ports:
+    - name: http
+      port: 8501
+      targetPort: 8501
+      nodePort: 30501

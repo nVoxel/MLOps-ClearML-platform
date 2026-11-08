@@ -1,0 +1,16 @@
+# The chart only creates a ClusterIP service for inference; expose it on the
+# node so laptops on the LAN (and the Streamlit UI) can call the model API.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clearml-serving-inference-nodeport
+  namespace: clearml-serving
+spec:
+  type: NodePort
+  selector:
+    clearml.serving.service: clearml-serving-inference
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      nodePort: 30090

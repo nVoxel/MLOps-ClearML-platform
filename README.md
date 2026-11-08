@@ -11,7 +11,7 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 | 4 | ClearML Server в Kubernetes, трекинг экспериментов, версии датасета | готово |
 | 5 | ClearML Agent, пайплайн подготовки данных | готово |
 | 6 | Обучение модели, логирование метрик, примеров и моделей, удалённый запуск на агенте | готово |
-| 7 | ClearML Serving и интерфейс на Streamlit | в работе |
+| 7 | ClearML Serving и интерфейс на Streamlit | готово |
 | 8 | Triton Inference Server, стратегии деплоя (canary / A-B) | запланировано |
 | 9 | Мониторинг модели в продакшене, алерты, метрики качества и производительности | запланировано |
 
@@ -25,6 +25,10 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 | Веб-интерфейс ClearML | http://192.168.1.15:30080 |
 | ClearML API | http://192.168.1.15:30008 |
 | Файловый сервер ClearML | http://192.168.1.15:30081 |
+| API модели (ClearML Serving) | http://192.168.1.15:30090/serve/sentiment |
+| Интерфейс Streamlit | http://192.168.1.15:30501 |
+| Prometheus | http://192.168.1.15:30909 |
+| Grafana | http://192.168.1.15:30030 |
 
 ## Структура репозитория
 
@@ -32,10 +36,16 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 infra/
   helm/clearml/values.yaml            values Helm-чарта ClearML Server (без секретов)
   helm/clearml-agent/values*.yaml     ClearML Agent (k8s glue), по релизу на очередь
+  helm/clearml-serving/values.yaml    ClearML Serving: inference, statistics, Kafka, Prometheus, Grafana
+  k8s/serving-nodeport.yaml           NodePort для API модели
+  k8s/ui.yaml                         Deployment и Service интерфейса Streamlit
   images/clearml-k8s-glue/            образ glue: clearml-agent 3.x на Python 3.11
   scripts/gen-clearml-secrets.sh      генерирует ключи сервера и логин веб-интерфейса на хосте
   scripts/deploy-clearml.sh           устанавливает / обновляет ClearML Server
-  scripts/build-glue-image.sh         собирает образ glue и загружает его в k3s
+  scripts/build-image.sh              собирает образ buildah и загружает его в containerd k3s
+  scripts/build-glue-image.sh         собирает образ glue
+  scripts/deploy-clearml-serving.sh   создаёт сервис ClearML Serving и разворачивает чарт
+  scripts/deploy-ui.sh                собирает и разворачивает интерфейс Streamlit
   scripts/deploy-clearml-agent.sh     создаёт очереди, устанавливает / обновляет агентов
   scripts/rotate-agent-credentials.sh перевыпускает API-ключ агента
 sentiment/
@@ -47,6 +57,9 @@ sentiment/
   train.py                            обучение TF-IDF модели с трекингом (локально или --remote)
   experiments/sweep.py                перебор гиперпараметров на агентах
   experiments/report.py               отчёт «Сравнение моделей» в ClearML Reports
+  serving/deploy_model.py             публикует лучшую модель и регистрирует её в ClearML Serving
+serving/sentiment_endpoint/           код эндпоинта (pre/postprocess, движок custom)
+ui/                                   интерфейс Streamlit (app.py, Dockerfile)
 requirements.txt                      точные версии зависимостей из uv.lock для задач агента
 ```
 
@@ -155,6 +168,55 @@ uv run python sentiment/experiments/report.py
 веб-интерфейса: лучшая конфигурация, лучший запуск для каждого типа модели и
 таблица всех запусков с метриками на validation и holdout и ссылками на
 эксперименты.
+
+## Деплой модели: ClearML Serving
+
+ClearML Serving развёрнут Helm-чартом `clearml/clearml-serving` в namespace
+`clearml-serving`: сервис инференса (FastAPI), сервис статистики (Kafka ->
+Prometheus), Kafka, Prometheus и Grafana. Triton включается на следующем шаге.
+
+```bash
+./infra/scripts/deploy-clearml-serving.sh       # на хосте кластера
+uv run python sentiment/serving/deploy_model.py # публикация и регистрация модели
+```
+
+`deploy_model.py` выбирает завершённый запуск обучения с лучшим F1 на
+validation (так же, как отчёт), публикует его модель и добавляет её на
+эндпоинт `sentiment` с движком `custom`. Код эндпоинта
+([`serving/sentiment_endpoint`](serving/sentiment_endpoint/__init__.py))
+загружается вместе с копией `sentiment/text.py`, поэтому запросы очищаются
+ровно так же, как обучающие данные:
+
+- `preprocess` — проверка запроса и очистка текста;
+- `process` — `predict_proba` пайплайна scikit-learn;
+- `postprocess` — метка, название класса и вероятность позитивного отзыва,
+  плюс id и версия модели, обработавшей запрос.
+
+Пример запроса:
+
+```bash
+curl -s -X POST http://192.168.1.15:30090/serve/sentiment \
+  -H 'Content-Type: application/json' \
+  -d '{"title": "Great", "text": "Absolutely love it, works perfectly!"}'
+# {"predictions":[{"label":1,"label_name":"позитивный","p_positive":1.0}],
+#  "model_id":"baa17f1f...","model_version":""}
+```
+
+Пакетный запрос: `{"reviews": [{"text": "..."}, {"text": "...", "title": "..."}]}`
+(до 64 отзывов).
+
+## Интерфейс Streamlit
+
+[`ui/app.py`](ui/app.py) — веб-интерфейс к API модели
+(http://192.168.1.15:30501): один отзыв с примерами (результат, вероятность,
+время ответа, id и версия модели, история запросов) и пакетная оценка
+отзывов. Образ собирается на узле через buildah и разворачивается в тот же
+namespace; интерфейс обращается к сервису инференса по внутреннему адресу
+кластера.
+
+```bash
+./infra/scripts/deploy-ui.sh
+```
 
 ## Развёртывание платформы
 
