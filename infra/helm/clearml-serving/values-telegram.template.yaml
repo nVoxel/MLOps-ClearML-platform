@@ -1,6 +1,8 @@
 # Alertmanager -> Telegram. Rendered by deploy-clearml-serving.sh when
 # ~/.mlops-secrets/telegram.env exists (__CHAT_ID__ replaced with the chat id);
 # the bot token is mounted from the Secret "alertmanager-telegram".
+# If api.telegram.org is blocked, TELEGRAM_PROXY_URL (http://, https:// or
+# socks5://) in telegram.env replaces the "# __PROXY__" line with a proxy.
 prometheus:
   alertmanager:
     extraSecretMounts:
@@ -17,3 +19,4 @@ prometheus:
               parse_mode: HTML
               send_resolved: true
               message: '{{ template "telegram.ru" . }}'
+              # __PROXY__

@@ -59,7 +59,11 @@ if [[ -f "$SECRETS_DIR/telegram.env" ]]; then
     --from-literal=bot_token="$TELEGRAM_BOT_TOKEN" \
     --dry-run=client -o yaml | kubectl apply -f -
   telegram_values="$SECRETS_DIR/alertmanager-telegram.values.yaml"
-  sed "s/__CHAT_ID__/$TELEGRAM_CHAT_ID/" \
+  proxy_line="# no proxy"
+  if [[ -n "${TELEGRAM_PROXY_URL:-}" ]]; then
+    proxy_line="http_config: {proxy_url: \"$TELEGRAM_PROXY_URL\"}"
+  fi
+  sed -e "s|__CHAT_ID__|$TELEGRAM_CHAT_ID|" -e "s|# __PROXY__|$proxy_line|" \
     "$REPO_ROOT/infra/helm/clearml-serving/values-telegram.template.yaml" >"$telegram_values"
   extra_values+=(-f "$telegram_values")
 fi
