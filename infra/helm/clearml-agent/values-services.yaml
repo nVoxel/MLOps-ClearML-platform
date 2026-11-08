@@ -1,8 +1,6 @@
 agentk8sglue:
   queue: services
   extraEnvs:
-    - name: CLEARML_AGENT_UPDATE_VERSION
-      value: "==1.9.3"
     # Pipeline controllers mostly wait on their steps: one at a time is enough.
     - name: K8S_GLUE_MAX_PODS
       value: "1"

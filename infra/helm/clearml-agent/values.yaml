@@ -5,18 +5,26 @@
 # Credentials come from the Secret "clearml-agent-creds" created by
 # infra/scripts/deploy-clearml-agent.sh (agent API keys + GitHub token).
 
+global:
+  imageRegistry: ""
+
 clearml:
   existingAgentk8sglueSecret: clearml-agent-creds
 
 agentk8sglue:
+  # Built locally by infra/scripts/build-glue-image.sh (clearml-agent 3.x on
+  # Python 3.11); the upstream image is Python 3.6 and too old for Server 2.x.
+  image:
+    registry: ""
+    repository: localhost/clearml-k8s-glue
+    tag: "3.0.3"
   apiServerUrlReference: http://192.168.1.15:30008
   fileServerUrlReference: http://192.168.1.15:30081
   webServerUrlReference: http://192.168.1.15:30080
-  # The queue and the pod limit are set per release in values-<queue>.yaml:
-  # the glue image's launcher serves exactly one queue, so there is one
-  # release per queue ("default": experiments and pipeline steps,
-  # "services": pipeline controllers). Queues are created by the deploy script.
-  createQueueIfNotExists: false
+  # One release per queue, each with its own pod limit (values-<queue>.yaml):
+  # "default" runs experiments and pipeline steps, "services" runs pipeline
+  # controllers, so waiting controllers can never take all step slots.
+  createQueueIfNotExists: true
   # Full Debian image: ships git, so task pods can clone the repo right away.
   defaultContainerImage: python:3.11-bookworm
   resources:
