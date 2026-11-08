@@ -33,7 +33,55 @@ infra/
   helm/clearml/values.yaml       ClearML server Helm values (no secrets)
   scripts/gen-clearml-secrets.sh generates server keys and web login on the host
   scripts/deploy-clearml.sh      installs / upgrades the ClearML release
+src/sentiment/
+  config.py                      project, dataset and source-data names
+  data/upload_raw.py             uploads raw data as ClearML dataset versions
+  data/io.py                     helpers to fetch dataset versions into pandas
+  train.py                       tracked TF-IDF training run
 ```
+
+## Python environment
+
+Python 3.11 managed by [uv](https://docs.astral.sh/uv/). `scikit-learn` and
+`numpy` are pinned to the versions shipped in the `clearml-serving` inference
+image, so pickled models load there unchanged.
+
+```bash
+uv sync
+uv run clearml-init   # paste credentials from Settings -> Workspace in the web UI
+```
+
+## Data
+
+Source: [`fancyzhx/amazon_polarity`](https://huggingface.co/datasets/fancyzhx/amazon_polarity)
+(Apache-2.0), pinned to a fixed commit. Labels: `0` negative, `1` positive.
+
+```bash
+uv run python -m sentiment.data.upload_raw
+```
+
+| Dataset | Version | Content |
+|---|---|---|
+| `amazon-reviews-raw` | 1.0 | batch 0 (40k reviews) |
+| `amazon-reviews-raw` | 1.1 | 1.0 + batch 1 (80k) |
+| `amazon-reviews-raw` | 1.2 | 1.1 + batch 2 (120k) |
+| `amazon-reviews-holdout` | 1.0 | 20k reviews from the source test split |
+
+Each version is a child of the previous one and stores only its new batch.
+Every version carries a preview table and label / review-length histograms.
+The holdout set is shared by all experiments so their metrics are comparable.
+
+## Experiments
+
+```bash
+uv run python -m sentiment.train --dataset_version 1.2 --model logreg
+uv run python -m sentiment.train --dataset_version 1.2 --model nb
+```
+
+Each run records its parameters (`Args` section, editable when the task is
+cloned), the dataset versions it used, holdout metrics (accuracy, F1, ROC AUC),
+a classification report, a confusion matrix, sample predictions, the most
+confident errors and the fitted pipeline as a ClearML model.
 
 ## Deploying ClearML Server
 

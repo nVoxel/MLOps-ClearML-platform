@@ -9,7 +9,7 @@ venv/
 .ipynb_checkpoints/
 
 # Data and model artifacts (versioned in ClearML, not git)
-data/
+/data/
 *.parquet
 *.pkl
 *.joblib
