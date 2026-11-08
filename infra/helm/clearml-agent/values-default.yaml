@@ -1,0 +1,10 @@
+agentk8sglue:
+  queue: default
+  extraEnvs:
+    # The glue image runs Python 3.6 and pip-upgrades clearml-agent on start;
+    # 1.9.3 is the last release that still runs on 3.6.
+    - name: CLEARML_AGENT_UPDATE_VERSION
+      value: "==1.9.3"
+    # Experiments and pipeline steps: at most 2 task pods at a time.
+    - name: K8S_GLUE_MAX_PODS
+      value: "2"

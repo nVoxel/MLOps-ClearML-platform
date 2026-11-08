@@ -1,0 +1,68 @@
+# ClearML Agent in Kubernetes "glue" mode: one long-running glue pod watches
+# the queues and starts a separate pod for every enqueued task.
+# Chart: clearml/clearml-agent (https://github.com/clearml/clearml-helm-charts)
+#
+# Credentials come from the Secret "clearml-agent-creds" created by
+# infra/scripts/deploy-clearml-agent.sh (agent API keys + GitHub token).
+
+clearml:
+  existingAgentk8sglueSecret: clearml-agent-creds
+
+agentk8sglue:
+  apiServerUrlReference: http://192.168.1.15:30008
+  fileServerUrlReference: http://192.168.1.15:30081
+  webServerUrlReference: http://192.168.1.15:30080
+  # The queue and the pod limit are set per release in values-<queue>.yaml:
+  # the glue image's launcher serves exactly one queue, so there is one
+  # release per queue ("default": experiments and pipeline steps,
+  # "services": pipeline controllers). Queues are created by the deploy script.
+  createQueueIfNotExists: false
+  # Full Debian image: ships git, so task pods can clone the repo right away.
+  defaultContainerImage: python:3.11-bookworm
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+  basePodTemplate:
+    env:
+      # Read-only GitHub token used to clone the private project repository.
+      - name: CLEARML_AGENT_GIT_USER
+        valueFrom:
+          secretKeyRef:
+            name: clearml-agent-creds
+            key: git_user
+            optional: true
+      - name: CLEARML_AGENT_GIT_PASS
+        valueFrom:
+          secretKeyRef:
+            name: clearml-agent-creds
+            key: git_pass
+            optional: true
+      - name: PIP_CACHE_DIR
+        value: /cache/pip
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "4"
+        memory: 6Gi
+    # Node-local caches shared by all task pods: pip downloads, and ClearML's
+    # own cache (dataset copies, downloaded artifacts and models).
+    volumes:
+      - name: pip-cache
+        hostPath:
+          path: /var/lib/clearml-agent/pip-cache
+          type: DirectoryOrCreate
+      - name: clearml-cache
+        hostPath:
+          path: /var/lib/clearml-agent/clearml-cache
+          type: DirectoryOrCreate
+    volumeMounts:
+      - name: pip-cache
+        mountPath: /cache/pip
+      - name: clearml-cache
+        mountPath: /root/.clearml/cache

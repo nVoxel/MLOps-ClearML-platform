@@ -21,11 +21,16 @@ kubectl -n "$NAMESPACE" create secret generic clearml-apiserver-config \
   --from-file=secure.conf="$SECRETS_DIR/secure.conf" \
   --dry-run=client -o yaml | kubectl apply -f -
 
+# The apiserver reads its config only at start: roll it whenever the
+# config files change (e.g. after rotating the agent credentials).
+config_hash="$(cat "$SECRETS_DIR/apiserver.conf" "$SECRETS_DIR/secure.conf" | sha256sum | cut -c1-16)"
+
 helm upgrade --install clearml clearml/clearml \
   --namespace "$NAMESPACE" \
   --version "$CHART_VERSION" \
   -f "$REPO_ROOT/infra/helm/clearml/values.yaml" \
   -f "$SECRETS_DIR/clearml-values.secret.yaml" \
+  --set-string apiserver.podAnnotations.config-hash="$config_hash" \
   --wait --timeout 20m
 
 kubectl -n "$NAMESPACE" get pods,svc

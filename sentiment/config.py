@@ -3,7 +3,11 @@
 PROJECT = "Amazon Reviews"
 
 RAW_DATASET = "amazon-reviews-raw"
+PREPARED_DATASET = "amazon-reviews-prepared"
 HOLDOUT_DATASET = "amazon-reviews-holdout"
+
+DEFAULT_QUEUE = "default"  # experiments and pipeline steps
+SERVICES_QUEUE = "services"  # pipeline controllers
 
 LABELS = {"negative": 0, "positive": 1}
 
