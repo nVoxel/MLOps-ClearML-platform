@@ -9,7 +9,8 @@ Response:      {"predictions": [{"label", "label_name", "p_positive"}],
                 "model_id": ..., "model_version": ...}
 """
 
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 import joblib
 
@@ -34,7 +35,7 @@ class Preprocess:
         self,
         body: dict,
         state: dict,
-        collect_custom_statistics_fn: Optional[Callable[[dict], None]] = None,
+        collect_custom_statistics_fn: Callable[[dict], None] | None = None,
     ) -> Any:
         if "reviews" in body:
             reviews = body["reviews"]
@@ -58,7 +59,7 @@ class Preprocess:
         self,
         data: Any,
         state: dict,
-        collect_custom_statistics_fn: Optional[Callable[[dict], None]] = None,
+        collect_custom_statistics_fn: Callable[[dict], None] | None = None,
     ) -> Any:
         return self._model.predict_proba(data)[:, 1]
 
@@ -66,7 +67,7 @@ class Preprocess:
         self,
         data: Any,
         state: dict,
-        collect_custom_statistics_fn: Optional[Callable[[dict], None]] = None,
+        collect_custom_statistics_fn: Callable[[dict], None] | None = None,
     ) -> dict:
         predictions = []
         for p in data:
@@ -83,4 +84,5 @@ class Preprocess:
             "predictions": predictions,
             "model_id": getattr(endpoint, "model_id", None),
             "model_version": getattr(endpoint, "version", None),
+            "engine": "sklearn",
         }

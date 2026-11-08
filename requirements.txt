@@ -7,6 +7,7 @@ clearml==2.2.0
 cloudpickle==3.1.2
 colorama==0.4.6 ; sys_platform == 'win32'
 filelock==4.2.9
+flatbuffers==25.12.19
 fsspec==2026.9.0
 furl==2.1.4
 hf-xet==1.8.0 ; platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
@@ -15,12 +16,16 @@ idna==3.20
 joblib==1.6.0
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
+ml-dtypes==0.5.4
 numpy==1.26.4
+onnx==1.23.2
+onnxruntime==1.31.1
 orderedmultidict==1.0.2
 packaging==26.3
 pandas==2.2.3
 pathlib2==2.3.7.post1
 pillow==13.0.0
+protobuf==7.36.2
 psutil==7.2.2
 pyarrow==20.0.0
 pyjwt==2.15.1

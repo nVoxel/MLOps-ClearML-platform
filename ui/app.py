@@ -7,10 +7,16 @@ import pandas as pd
 import requests
 import streamlit as st
 
-SERVING_URL = os.environ.get(
-    "SERVING_URL", "http://clearml-serving-inference.clearml-serving:8080/serve/sentiment"
-)
+SERVING_BASE_URL = os.environ.get(
+    "SERVING_BASE_URL", "http://clearml-serving-inference.clearml-serving:8080/serve"
+).rstrip("/")
 TIMEOUT_S = 15
+ENDPOINTS = {
+    "sentiment_live": "продакшен: маршрутизация между версиями (canary / blue-green)",
+    "sentiment": "scikit-learn в контейнере инференса",
+    "sentiment_triton": "ONNX на Triton Inference Server",
+}
+ENGINE_NAMES = {"sklearn": "scikit-learn", "triton": "Triton"}
 
 EXAMPLES = {
     "— свой текст —": ("", ""),
@@ -35,10 +41,10 @@ EXAMPLES = {
 }
 
 
-def predict(reviews: list[dict]) -> tuple[dict, float]:
+def predict(endpoint: str, reviews: list[dict]) -> tuple[dict, float]:
     body = {"reviews": reviews} if len(reviews) > 1 else reviews[0]
     started = time.perf_counter()
-    response = requests.post(SERVING_URL, json=body, timeout=TIMEOUT_S)
+    response = requests.post(f"{SERVING_BASE_URL}/{endpoint}", json=body, timeout=TIMEOUT_S)
     elapsed_ms = (time.perf_counter() - started) * 1000
     response.raise_for_status()
     return response.json(), elapsed_ms
@@ -59,11 +65,17 @@ st.caption(
 )
 
 with st.sidebar:
-    st.subheader("Сервис")
-    st.code(SERVING_URL, language=None)
+    st.subheader("Эндпоинт")
+    endpoint = st.radio(
+        "Куда отправлять запросы",
+        list(ENDPOINTS),
+        format_func=lambda e: f"/{e}",
+        captions=list(ENDPOINTS.values()),
+    )
+    st.code(f"{SERVING_BASE_URL}/{endpoint}", language=None)
     st.markdown(
-        "Каждый запрос уходит в эндпоинт `sentiment` ClearML Serving; ответ "
-        "содержит id и версию модели, которая его обработала."
+        "Ответ содержит движок, id и версию модели, которая обработала запрос: "
+        "при canary-маршрутизации видно, на какую версию попал каждый запрос."
     )
 
 single, batch = st.tabs(["Один отзыв", "Пакет отзывов"])
@@ -76,7 +88,7 @@ with single:
 
     if st.button("Определить тональность", type="primary", disabled=not text.strip()):
         try:
-            result, elapsed_ms = predict([{"title": title, "text": text}])
+            result, elapsed_ms = predict(endpoint, [{"title": title, "text": text}])
         except requests.RequestException as exc:
             show_error(exc)
         else:
@@ -87,10 +99,12 @@ with single:
             else:
                 st.error(f"Тональность: **{pred['label_name']}**")
             st.progress(p, text=f"Вероятность позитивного отзыва: {p:.1%}")
-            cols = st.columns(3)
+            engine = ENGINE_NAMES.get(result.get("engine"), result.get("engine") or "—")
+            cols = st.columns(4)
             cols[0].metric("Время ответа", f"{elapsed_ms:.0f} мс")
-            cols[1].metric("Версия модели", result.get("model_version") or "—")
-            cols[2].metric("ID модели", (result.get("model_id") or "—")[:8])
+            cols[1].metric("Движок", engine)
+            cols[2].metric("Версия модели", result.get("model_version") or "—")
+            cols[3].metric("ID модели", (result.get("model_id") or "—")[:8])
             history = st.session_state.setdefault("history", [])
             history.insert(
                 0,
@@ -98,6 +112,8 @@ with single:
                     "отзыв": text[:80],
                     "тональность": pred["label_name"],
                     "P(позитивный)": p,
+                    "эндпоинт": endpoint,
+                    "движок": engine,
                     "модель": (result.get("model_id") or "")[:8],
                     "мс": round(elapsed_ms),
                 },
@@ -113,7 +129,7 @@ with batch:
     reviews = [{"text": line} for line in lines.splitlines() if line.strip()][:64]
     if st.button("Оценить пакет", disabled=not reviews):
         try:
-            result, elapsed_ms = predict(reviews)
+            result, elapsed_ms = predict(endpoint, reviews)
         except requests.RequestException as exc:
             show_error(exc)
         else:
@@ -126,6 +142,4 @@ with batch:
             )
             st.dataframe(table, hide_index=True)
             share = (table["тональность"] == "позитивный").mean()
-            st.caption(
-                f"{len(table)} отзывов за {elapsed_ms:.0f} мс, позитивных: {share:.0%}"
-            )
+            st.caption(f"{len(table)} отзывов за {elapsed_ms:.0f} мс, позитивных: {share:.0%}")

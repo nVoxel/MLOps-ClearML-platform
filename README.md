@@ -12,7 +12,7 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 | 5 | ClearML Agent, пайплайн подготовки данных | готово |
 | 6 | Обучение модели, логирование метрик, примеров и моделей, удалённый запуск на агенте | готово |
 | 7 | ClearML Serving и интерфейс на Streamlit | готово |
-| 8 | Triton Inference Server, стратегии деплоя (canary / A-B) | запланировано |
+| 8 | Triton Inference Server, стратегии деплоя (canary, A/B, blue-green, auto-update) | готово |
 | 9 | Мониторинг модели в продакшене, алерты, метрики качества и производительности | запланировано |
 
 ## Окружение
@@ -25,7 +25,8 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 | Веб-интерфейс ClearML | http://192.168.1.15:30080 |
 | ClearML API | http://192.168.1.15:30008 |
 | Файловый сервер ClearML | http://192.168.1.15:30081 |
-| API модели (ClearML Serving) | http://192.168.1.15:30090/serve/sentiment |
+| API модели, продакшен (маршрутизация) | http://192.168.1.15:30090/serve/sentiment_live |
+| API модели: scikit-learn / Triton | http://192.168.1.15:30090/serve/sentiment, `/sentiment_triton` |
 | Интерфейс Streamlit | http://192.168.1.15:30501 |
 | Prometheus | http://192.168.1.15:30909 |
 | Grafana | http://192.168.1.15:30030 |
@@ -57,8 +58,11 @@ sentiment/
   train.py                            обучение TF-IDF модели с трекингом (локально или --remote)
   experiments/sweep.py                перебор гиперпараметров на агентах
   experiments/report.py               отчёт «Сравнение моделей» в ClearML Reports
-  serving/deploy_model.py             публикует лучшую модель и регистрирует её в ClearML Serving
-serving/sentiment_endpoint/           код эндпоинта (pre/postprocess, движок custom)
+  serving/deploy_model.py             публикует модель и регистрирует её в ClearML Serving (custom / triton)
+  serving/export_onnx.py              экспорт классификатора в ONNX для Triton со сверкой
+  serving/strategy.py                 стратегии деплоя: canary, A/B, blue-green, auto-update, проверка трафика
+serving/sentiment_endpoint/           код эндпоинта scikit-learn (движок custom)
+serving/sentiment_triton/             код эндпоинта Triton (TF-IDF в preprocess, ONNX в Triton)
 ui/                                   интерфейс Streamlit (app.py, Dockerfile)
 requirements.txt                      точные версии зависимостей из uv.lock для задач агента
 ```
@@ -172,8 +176,8 @@ uv run python sentiment/experiments/report.py
 ## Деплой модели: ClearML Serving
 
 ClearML Serving развёрнут Helm-чартом `clearml/clearml-serving` в namespace
-`clearml-serving`: сервис инференса (FastAPI), сервис статистики (Kafka ->
-Prometheus), Kafka, Prometheus и Grafana. Triton включается на следующем шаге.
+`clearml-serving`: сервис инференса (FastAPI), Triton Inference Server,
+сервис статистики (Kafka -> Prometheus), Kafka, Prometheus и Grafana.
 
 ```bash
 ./infra/scripts/deploy-clearml-serving.sh       # на хосте кластера
@@ -203,13 +207,89 @@ curl -s -X POST http://192.168.1.15:30090/serve/sentiment \
 ```
 
 Пакетный запрос: `{"reviews": [{"text": "..."}, {"text": "...", "title": "..."}]}`
-(до 64 отзывов).
+(до 64 отзывов). Если код эндпоинта поменялся, а модель — нет, ClearML
+Serving не перечитывает его сам: нужно перезапустить
+`deployment/clearml-serving-inference`.
+
+## Triton Inference Server
+
+Сервис инференса ClearML Serving передаёт в Triton только числовые тензоры,
+поэтому модель разделена на две части:
+
+- **TF-IDF** считается в `preprocess` эндпоинта
+  ([`serving/sentiment_triton`](serving/sentiment_triton/__init__.py)):
+  векторизатор берётся из той модели scikit-learn, из которой экспортирован
+  ONNX (метаданные `source_model_id`), и кэшируется по id модели;
+- **линейный классификатор** выполняется в Triton как ONNX-граф
+  `p_positive = sigmoid(features @ W + b)` — это ровно `predict_proba[:, 1]`
+  логистической регрессии (и SGD / naive Bayes с соответствующими весами).
+
+```bash
+uv run python sentiment/serving/export_onnx.py --task-id <id запуска обучения>
+uv run python sentiment/serving/deploy_model.py --engine triton
+```
+
+`export_onnx.py` — отдельная задача ClearML («экспорт модели в ONNX»): строит
+граф (IR 8, opset 13 — под onnxruntime 1.12 в образе Triton), сверяет его с
+scikit-learn на holdout через onnxruntime (максимальное расхождение
+вероятности 2.5e-07, метки совпадают на 100 %) и регистрирует модель ONNX
+папкой с `model.onnx` (одиночный файл clearml-serving переименовал бы в
+`model.bin`, который бэкенд ONNX не ищет). Конфигурация Triton: платформа
+`onnxruntime_onnx`, `max_batch_size=64`, динамический батчинг с задержкой
+до 2 мс.
+
+Наблюдение: на этой модели Triton медленнее (p50 ~ 72 мс против ~2 мс у
+scikit-learn), потому что плотный вектор TF-IDF из 100 тыс. признаков
+передаётся по gRPC. Triton выигрывает на тяжёлых моделях и GPU; здесь он
+показывает интеграцию и стратегии переключения между движками.
+
+## Стратегии деплоя
+
+Продакшен-адрес — `/serve/sentiment_live`: canary-эндпоинт ClearML Serving,
+который распределяет запросы между двумя постоянно работающими эндпоинтами
+по весам. Стратегии меняют только веса, адрес для клиентов не меняется.
+
+| Эндпоинт | Что это |
+|---|---|
+| `sentiment` | стабильная версия: scikit-learn, логистическая регрессия на 50 тыс. признаков |
+| `sentiment_triton` | кандидат: ONNX-модель на Triton, логистическая регрессия на 100 тыс. признаков |
+| `sentiment_live` | маршрутизация между ними (canary / A/B / blue-green) |
+| `sentiment_auto/<версия>` | auto-update: две последние *опубликованные* версии модели `tfidf-logreg` |
+| `sentiment_auto_live` | canary между ними: новейшая версия получает 10 % трафика |
+
+```bash
+uv run python sentiment/serving/strategy.py canary --weight 0.1  # 90 / 10
+uv run python sentiment/serving/strategy.py ab                   # 50 / 50
+uv run python sentiment/serving/strategy.py promote              # blue-green: 0 / 100
+uv run python sentiment/serving/strategy.py rollback             # откат: 100 / 0
+uv run python sentiment/serving/strategy.py auto --weight 0.1    # auto-update + canary
+uv run python sentiment/serving/strategy.py traffic -n 300       # проверка распределения
+```
+
+`traffic` отправляет N запросов и сохраняет в ClearML задачу
+«проверка маршрутизации» с таблицей и графиком: какой движок и какая модель
+ответили и с какой задержкой. Результаты проверок:
+
+| Стратегия | Ожидалось | Получено |
+|---|---|---|
+| canary 80 / 20 | 20 % на Triton | 15 % из 200 запросов |
+| blue-green `promote` | 100 % на Triton | 100 / 100 |
+| `rollback` | 100 % на scikit-learn | 100 / 100 |
+| canary 90 / 10 | 10 % на Triton | 11,3 % из 300 запросов |
+| auto-update canary | 10 % на новую версию | 10 % из 200 запросов |
+
+Auto-update: при публикации новой модели с именем `tfidf-logreg` в проекте
+она автоматически появляется как следующая версия `sentiment_auto`, а
+`sentiment_auto_live` сразу даёт ей 10 % трафика (rolling-обновление без
+ручной регистрации). Схема маршрутизации видна на графике задачи сервиса
+«Amazon Reviews serving» (проект DevOps) в веб-интерфейсе ClearML.
 
 ## Интерфейс Streamlit
 
 [`ui/app.py`](ui/app.py) — веб-интерфейс к API модели
-(http://192.168.1.15:30501): один отзыв с примерами (результат, вероятность,
-время ответа, id и версия модели, история запросов) и пакетная оценка
+(http://192.168.1.15:30501): выбор эндпоинта (`sentiment_live`, `sentiment`,
+`sentiment_triton`), один отзыв с примерами (результат, вероятность, время
+ответа, движок, id и версия модели, история запросов) и пакетная оценка
 отзывов. Образ собирается на узле через buildah и разворачивается в тот же
 namespace; интерфейс обращается к сервису инференса по внутреннему адресу
 кластера.

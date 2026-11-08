@@ -2,7 +2,7 @@
 # Build the Streamlit UI image and (re)deploy it to the clearml-serving namespace.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="localhost/sentiment-ui:0.1.0"
+IMAGE="localhost/sentiment-ui:0.2.0"
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
 
 "$REPO_ROOT/infra/scripts/build-image.sh" "$REPO_ROOT/ui" "$IMAGE"

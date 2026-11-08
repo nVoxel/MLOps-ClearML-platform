@@ -1,5 +1,5 @@
 # ClearML Serving: inference (FastAPI), statistics (Kafka -> Prometheus),
-# Triton (tier 8), Kafka, Prometheus and Grafana.
+# Triton Inference Server, Kafka, Prometheus and Grafana.
 # Chart: clearml/clearml-serving (https://github.com/clearml/clearml-helm-charts)
 #
 # API credentials, the serving task id and the Grafana admin password are
@@ -38,10 +38,18 @@ clearml_serving_statistics:
       memory: 1Gi
 
 clearml_serving_triton:
-  enabled: false  # enabled in tier 8
+  enabled: true
   image:
     repository: clearml/clearml-serving-triton
     tag: latest@sha256:115ad0150387ba2457990572a6dfa88350f2434ce956f8b73d59887eb9ba7762
+  pollFrequencyMinutes: "0.5"
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1Gi
+    limits:
+      cpu: "4"
+      memory: 4Gi
 
 kafka:
   heapOpts: "-Xmx512m -Xms512m"

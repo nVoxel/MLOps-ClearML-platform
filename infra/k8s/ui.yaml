@@ -19,11 +19,11 @@ spec:
     spec:
       containers:
         - name: ui
-          image: localhost/sentiment-ui:0.1.0
+          image: localhost/sentiment-ui:0.2.0
           imagePullPolicy: Never
           env:
-            - name: SERVING_URL
-              value: http://clearml-serving-inference.clearml-serving:8080/serve/sentiment
+            - name: SERVING_BASE_URL
+              value: http://clearml-serving-inference.clearml-serving:8080/serve
           ports:
             - containerPort: 8501
           readinessProbe:
