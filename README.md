@@ -10,7 +10,7 @@ sentiment-analysis task.
 |---|---|---|
 | 4 | ClearML Server on Kubernetes, experiment tracking, dataset versions | done |
 | 5 | ClearML Agent, data preparation pipeline | done |
-| 6 | Model training, metric/sample/model logging, remote runs on the agent | planned |
+| 6 | Model training, metric/sample/model logging, remote runs on the agent | done |
 | 7 | ClearML Serving + Streamlit UI | planned |
 | 8 | Triton Inference Server, canary / A-B deployment strategies | planned |
 | 9 | Production monitoring, alerts, quality and performance metrics | planned |
@@ -44,7 +44,9 @@ sentiment/
   data/upload_raw.py                 uploads raw data as ClearML dataset versions
   data/io.py                         helpers to fetch dataset versions into pandas
   pipelines/data_prep.py             data preparation pipeline
-  train.py                           tracked TF-IDF training run
+  train.py                           tracked TF-IDF training run (local or --remote)
+  experiments/sweep.py               grid hyperparameter sweep on the agents
+  experiments/report.py              "Model comparison" report in ClearML Reports
 requirements.txt                     runtime pins exported from uv.lock, used by agent tasks
 ```
 
@@ -103,15 +105,52 @@ with different parameters.
 
 ## Experiments
 
+[`sentiment/train.py`](sentiment/train.py) trains a TF-IDF classifier on a
+prepared dataset version: `logreg` (logistic regression), `sgd` (linear model
+trained epoch by epoch) or `nb` (complement naive Bayes).
+
 ```bash
-uv run python sentiment/train.py --dataset_version 1.2 --model logreg
-uv run python sentiment/train.py --dataset_version 1.2 --model nb
+uv run python sentiment/train.py --model logreg                 # here
+uv run python sentiment/train.py --model sgd --remote           # on the agent
+uv run python sentiment/train.py --dataset_version 1.0 --max_features 20000
 ```
 
-Each run records its parameters (`Args` section, editable when the task is
-cloned), the dataset versions it used, holdout metrics (accuracy, F1, ROC AUC),
-a classification report, a confusion matrix, sample predictions, the most
-confident errors and the fitted pipeline as a ClearML model.
+Each run records:
+
+- parameters (`Args`, editable when the task is cloned) and the dataset
+  versions it used (`train`, `holdout` aliases);
+- for `sgd`, per-epoch train / validation loss and accuracy curves;
+- validation and holdout accuracy, F1, precision, recall, ROC AUC, log loss;
+- classification report, confusion matrix and ROC curve on the holdout set;
+- the most informative words for each class;
+- sample predictions and the most confident errors;
+- the fitted scikit-learn pipeline as a ClearML model (labels, tags, metadata).
+
+Remote runs install exactly `requirements.txt` (exported from `uv.lock`) in a
+task pod and check out the commit the task was created from. Any finished
+run can be re-run with other settings from the UI: right-click -> Clone, edit
+`Args`, Enqueue to `default`.
+
+### Hyperparameter sweep
+
+```bash
+uv run python sentiment/experiments/sweep.py --remote
+```
+
+Clones the latest training task for every combination of model
+(`logreg`, `sgd`, `nb`) x `max_features` (20k, 100k) x `ngram_max` (1, 2),
+runs the 12 clones on `default` two at a time and ranks them by validation F1.
+The optimizer itself runs on `services`.
+
+### Comparison report
+
+```bash
+uv run python sentiment/experiments/report.py
+```
+
+Creates (or refreshes) the **Model comparison** report under Reports in the
+web UI: best configuration, best run per model type and a leaderboard of all
+runs with validation and holdout metrics and links to each experiment.
 
 ## Deploying the platform
 

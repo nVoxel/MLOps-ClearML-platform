@@ -13,6 +13,7 @@ dependencies = [
     "pandas>=2.2,<2.3",
     "pyarrow>=17,<21",
     "huggingface-hub>=0.24,<1",
+    "tabulate>=0.9,<1",  # pandas DataFrame.to_markdown for ClearML reports
 ]
 
 [dependency-groups]
