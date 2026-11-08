@@ -9,7 +9,7 @@ sentiment-analysis task.
 | Points | Feature | Status |
 |---|---|---|
 | 4 | ClearML Server on Kubernetes, experiment tracking, dataset versions | done |
-| 5 | ClearML Agent, data preparation pipeline | in progress |
+| 5 | ClearML Agent, data preparation pipeline | done |
 | 6 | Model training, metric/sample/model logging, remote runs on the agent | planned |
 | 7 | ClearML Serving + Streamlit UI | planned |
 | 8 | Triton Inference Server, canary / A-B deployment strategies | planned |
@@ -32,8 +32,10 @@ Single-node [k3s](https://k3s.io) cluster on an Ubuntu 24.04 VM
 infra/
   helm/clearml/values.yaml           ClearML server Helm values (no secrets)
   helm/clearml-agent/values*.yaml    ClearML Agent (k8s glue), one release per queue
+  images/clearml-k8s-glue/           glue image: clearml-agent 3.x on Python 3.11
   scripts/gen-clearml-secrets.sh     generates server keys and web login on the host
   scripts/deploy-clearml.sh          installs / upgrades the ClearML server
+  scripts/build-glue-image.sh        builds the glue image and loads it into k3s
   scripts/deploy-clearml-agent.sh    creates queues, installs / upgrades the agents
   scripts/rotate-agent-credentials.sh replaces the agent API key
 sentiment/
@@ -125,10 +127,17 @@ installs the `clearml/clearml` chart into the `clearml` namespace.
 The web login is in `~/.mlops-secrets/web-login.txt`.
 
 ```bash
+./infra/scripts/build-glue-image.sh
 ./infra/scripts/deploy-clearml-agent.sh
 ```
 
-Deploys the ClearML Agent in Kubernetes glue mode: a small glue pod per queue
+The upstream glue image (`allegroai/clearml-agent-k8s-base`) runs Python 3.6
+and can only run `clearml-agent` 1.9.3, which cannot re-queue tasks on ClearML
+Server 2.x. `build-glue-image.sh` builds a replacement with buildah
+(`clearml-agent` 3.0.3, `kubectl`, the matching glue launcher, all checksum
+pinned) and imports it into k3s' containerd, so no registry is needed.
+
+`deploy-clearml-agent.sh` deploys the ClearML Agent in Kubernetes glue mode: a small glue pod per queue
 (`default`, `services`) that starts a separate pod for every task. Task pods
 use `python:3.11-bookworm` and share node-local pip and ClearML caches. A
 read-only GitHub token in `~/.mlops-secrets/github.env` (`GIT_USER`,
