@@ -34,6 +34,20 @@ fileserver:
   extraEnvs:
     - name: CLEARML__FILESERVER__AUTH__COOKIE_NAMES
       value: '["clearml-token-k8s", "clearml_token_basic"]'
+    # The file server logs in to the apiserver with secure.credentials.fileserver
+    # from its own config (the image's public defaults), not with the USER_KEY /
+    # USER_SECRET the chart sets. deploy-clearml.sh registers our fileserver key
+    # with the apiserver and drops the defaults, so hand the same key over here.
+    - name: CLEARML__SECURE__CREDENTIALS__FILESERVER__USER_KEY
+      valueFrom:
+        secretKeyRef:
+          name: clearml-conf
+          key: fileserver_key
+    - name: CLEARML__SECURE__CREDENTIALS__FILESERVER__USER_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: clearml-conf
+          key: fileserver_secret
   service:
     type: NodePort
     nodePort: 30081
