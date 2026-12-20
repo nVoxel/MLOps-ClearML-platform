@@ -102,6 +102,7 @@ sentiment/
 serving/sentiment_endpoint/           код эндпоинта scikit-learn (движок custom)
 serving/sentiment_triton/             код эндпоинта Triton (TF-IDF в preprocess, ONNX в Triton)
 ui/                                   интерфейс Streamlit (app.py, Dockerfile)
+docs/images/                          скриншоты (уведомления в Telegram)
 requirements.txt                      точные версии зависимостей из uv.lock для задач агента
 ```
 
@@ -371,6 +372,12 @@ Auto-update: при публикации новой модели с именем
 лежат в `~/.mlops-secrets/telegram.env` (`TELEGRAM_BOT_TOKEN`,
 `TELEGRAM_CHAT_ID`); токен монтируется в Alertmanager из Secret и в values
 не попадает.
+
+Уведомления из облачной копии: алерты при перезапуске сервисов
+(`MonitoringTargetDown`, `SentimentNoTraffic`), их автоматическое
+разрешение и тестовый алерт `NotificationTestCloud`.
+
+<img src="docs/images/telegram-alerts.webp" alt="Алерты и их разрешение в Telegram" width="480">
 
 Если провайдер блокирует Telegram, трафик до него идёт через туннель
 AmneziaWG:
