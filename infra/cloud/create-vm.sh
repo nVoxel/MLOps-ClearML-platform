@@ -10,14 +10,15 @@
 # and finally writes ~/.mlops-platform.env on the VM (ACCESS_MODE=ingress,
 # NODE_IP=<public IP>), which the deploy scripts read.
 #
-# Settings (environment): VM_NAME, ZONE, SUBNET, CORES, CORE_FRACTION,
-# MEMORY_GB, DISK_GB, SSH_KEY (public key file), ADMIN_CIDR (default: this
-# machine's public IPv4 address, looked up via OpenDNS).
+# Settings (environment): VM_NAME, ZONE, SUBNET, PLATFORM, CORES,
+# CORE_FRACTION, MEMORY_GB, DISK_GB, SSH_KEY (public key file), ADMIN_CIDR
+# (default: this machine's public IPv4 address, looked up via OpenDNS).
 set -euo pipefail
 
 VM_NAME="${VM_NAME:-mlops}"
 ZONE="${ZONE:-ru-central1-b}"
 SUBNET="${SUBNET:-default-$ZONE}"
+PLATFORM="${PLATFORM:-standard-v3}"  # Intel Ice Lake
 CORES="${CORES:-4}"
 CORE_FRACTION="${CORE_FRACTION:-100}"
 MEMORY_GB="${MEMORY_GB:-16}"
@@ -46,7 +47,7 @@ if ! yc_json vpc security-group get "$SG_NAME" >/dev/null; then
     --rule "description=http-acme-redirect,direction=ingress,port=80,protocol=tcp,v4-cidrs=[0.0.0.0/0]" \
     --rule "description=https,direction=ingress,port=443,protocol=tcp,v4-cidrs=[0.0.0.0/0]" \
     --rule "description=ssh-admin,direction=ingress,port=22,protocol=tcp,v4-cidrs=[$ADMIN_CIDR]" \
-    --rule "description=egress,direction=egress,protocol=any,v4-cidrs=[0.0.0.0/0]" \
+    --rule "description=egress,direction=egress,from-port=0,to-port=65535,protocol=any,v4-cidrs=[0.0.0.0/0]" \
     >/dev/null
 fi
 sg_id="$(yc_json vpc security-group get "$SG_NAME" | field 'd["id"]')"
@@ -73,7 +74,7 @@ EOF
   yc compute instance create \
     --name "$VM_NAME" \
     --zone "$ZONE" \
-    --platform standard-v3 \
+    --platform "$PLATFORM" \
     --cores "$CORES" --core-fraction "$CORE_FRACTION" --memory "${MEMORY_GB}GB" \
     --create-boot-disk "image-folder-id=standard-images,image-family=ubuntu-2404-lts,type=network-ssd,size=${DISK_GB}GB" \
     --network-interface "subnet-id=$subnet_id,nat-ip-version=ipv4,nat-address=$public_ip,security-group-ids=$sg_id" \

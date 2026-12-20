@@ -54,6 +54,12 @@ if [[ "${1:-}" == --delete ]]; then
   exit 0
 fi
 
+# Routes can exist before their services: deploy this first, so agents and
+# serving reach the public names from their first start.
+for namespace in clearml clearml-serving; do
+  kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+done
+
 # Login for Prometheus and Alertmanager.
 if [[ ! -f "$SECRETS_DIR/monitoring-login.env" ]]; then
   password="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 20 || true)"
