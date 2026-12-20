@@ -26,6 +26,18 @@ NodePort в локальной сети (таблица ниже), на публ
 отдельному имени на каждый сервис (раздел
 [«Развёртывание в Yandex Cloud»](#развёртывание-в-yandex-cloud)).
 
+Публичная копия для проверки (Yandex Cloud, логины передаются отдельно):
+
+| Сервис | Адрес |
+|---|---|
+| Веб-интерфейс ClearML | https://app.153-51-181-240.sslip.io |
+| API модели, продакшен | https://serve.153-51-181-240.sslip.io/serve/sentiment_live |
+| Интерфейс Streamlit | https://ui.153-51-181-240.sslip.io |
+| Grafana (просмотр без логина) | https://grafana.153-51-181-240.sslip.io |
+| Prometheus / Alertmanager (только чтение) | https://prometheus.153-51-181-240.sslip.io, https://alertmanager.153-51-181-240.sslip.io |
+
+Домашняя ВМ:
+
 | Сервис | Адрес |
 |---|---|
 | Веб-интерфейс ClearML | http://192.168.1.15:30080 |

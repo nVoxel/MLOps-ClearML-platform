@@ -16,7 +16,7 @@
 set -euo pipefail
 
 VM_NAME="${VM_NAME:-mlops}"
-ZONE="${ZONE:-ru-central1-b}"
+ZONE="${ZONE:-ru-central1-d}"  # ru-central1-b refused new VMs (2026-12)
 SUBNET="${SUBNET:-default-$ZONE}"
 PLATFORM="${PLATFORM:-standard-v3}"  # Intel Ice Lake
 CORES="${CORES:-4}"
