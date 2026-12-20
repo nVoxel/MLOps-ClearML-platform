@@ -18,9 +18,8 @@ agentk8sglue:
     registry: ""
     repository: localhost/clearml-k8s-glue
     tag: "3.0.3"
-  apiServerUrlReference: http://192.168.1.15:30008
-  fileServerUrlReference: http://192.168.1.15:30081
-  webServerUrlReference: http://192.168.1.15:30080
+  # apiServerUrlReference / fileServerUrlReference / webServerUrlReference are
+  # set by deploy-clearml-agent.sh from infra/scripts/lib/platform.sh.
   # One release per queue, each with its own pod limit (values-<queue>.yaml):
   # "default" runs experiments and pipeline steps, "services" runs pipeline
   # controllers, so waiting controllers can never take all step slots.

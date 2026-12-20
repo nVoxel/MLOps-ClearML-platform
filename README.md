@@ -20,6 +20,12 @@ MLOps-платформа на базе [ClearML](https://clear.ml) и Kubernetes
 Одноузловой кластер [k3s](https://k3s.io) на виртуальной машине Ubuntu 24.04
 (8 vCPU, 22 ГБ ОЗУ, диск 100 ГБ) в домашней сети.
 
+Адреса сервисов зависят от режима доступа узла
+([`infra/scripts/lib/platform.sh`](infra/scripts/lib/platform.sh)): дома —
+NodePort в локальной сети (таблица ниже), на публичной машине — HTTPS по
+отдельному имени на каждый сервис (раздел
+[«Развёртывание в Yandex Cloud»](#развёртывание-в-yandex-cloud)).
+
 | Сервис | Адрес |
 |---|---|
 | Веб-интерфейс ClearML | http://192.168.1.15:30080 |
@@ -41,6 +47,11 @@ infra/
   k8s/serving-nodeport.yaml           NodePort для API модели
   k8s/ui.yaml                         Deployment и Service интерфейса Streamlit
   k8s/monitoring.yaml                 проба качества (CronJob), генератор нагрузки, Services метрик
+  k8s/ingress.yaml                    публичные HTTPS-маршруты Traefik, вход и режим «только чтение» для мониторинга
+  k8s/traefik-config.yaml             Traefik: сертификаты Let's Encrypt, редирект HTTP -> HTTPS
+  cloud/create-vm.sh                  создаёт ВМ в Yandex Cloud: группа безопасности, статический IP
+  cloud/migrate-state.sh              разовый перенос секретов и данных ClearML на другой узел
+  cloud/delete-vm.sh                  останавливает или удаляет облачную ВМ
   helm/clearml-serving/values-monitoring.yaml  scrape-джобы, правила записи и алертов, Alertmanager, Grafana
   helm/clearml-serving/values-telegram.template.yaml  получатель алертов Telegram
   monitoring/grafana/                 дашборд Grafana (JSON)
@@ -56,6 +67,12 @@ infra/
   scripts/deploy-clearml-agent.sh     создаёт очереди, устанавливает / обновляет агентов
   scripts/rotate-agent-credentials.sh перевыпускает API-ключ агента
   scripts/setup-telegram-egress.sh    туннель AmneziaWG только для подсетей Telegram
+  scripts/lib/platform.sh             адреса платформы: NodePort (дом) или HTTPS-имена (облако)
+  scripts/bootstrap-node.sh           готовит чистый Ubuntu-узел: k3s, Helm, uv с проверкой контрольных сумм
+  scripts/deploy-ingress.sh           публикует сервисы через Traefik (режим ingress)
+  scripts/rewrite-addresses.sh        после переноса меняет сохранённые в ClearML адреса на новые
+  scripts/verify_artifacts.py         скачивает каждую модель и артефакт по публичному адресу
+  scripts/lecturer-access.sh          лист доступа для проверяющего (адреса и логины, в git не попадает)
 sentiment/
   config.py                           имена проекта, датасетов, очередей и источника данных
   text.py                             очистка текста отзывов (только stdlib, переиспользуется в serving)
@@ -402,6 +419,23 @@ namespace; интерфейс обращается к сервису инфер�
 и устанавливает чарт `clearml/clearml` в namespace `clearml`. Логин и пароль
 веб-интерфейса — в `~/.mlops-secrets/web-login.txt`.
 
+Две правки поверх чарта, обе найдены проверкой развёрнутого сервера:
+
+- чарт передаёт собственные ключи файлового сервера только его поду, а
+  apiserver продолжал принимать встроенные в образ (публично известные)
+  ключи этой системной учётной записи. `deploy-clearml.sh` собирает
+  `secure.conf` apiserver с нашими ключами файлового сервера и своим
+  секретом сессий; встроенные ключи всех системных учёток теперь получают 401;
+- файловый сервер отдаёт файлы только с токеном ClearML, но искал его в
+  cookie со стандартным именем, а чарт переименовывает cookie сессии. Без
+  правки скачивание артефактов из веб-интерфейса получало 401; в
+  `values.yaml` файловому серверу разрешены оба имени.
+
+Адреса, которые видят клиенты и поды (API, файлы, веб, serving), задаёт
+`~/.mlops-platform.env` на узле (`ACCESS_MODE`, `NODE_IP`, `DOMAIN`), по
+умолчанию — NodePort домашней ВМ; все скрипты `deploy-*.sh` берут их из
+[`infra/scripts/lib/platform.sh`](infra/scripts/lib/platform.sh).
+
 ```bash
 ./infra/scripts/build-glue-image.sh
 ./infra/scripts/deploy-clearml-agent.sh
@@ -420,3 +454,61 @@ glue: по небольшому glue-поду на очередь (`default`, `s
 `python:3.11-bookworm` и общие кэши pip и ClearML на узле. Токен GitHub с
 правами только на чтение в `~/.mlops-secrets/github.env` (`GIT_USER`,
 `GIT_PASS`) позволяет им клонировать этот приватный репозиторий.
+
+## Развёртывание в Yandex Cloud
+
+Публичная копия платформы для проверки: ВМ 4 vCPU (Intel Ice Lake, 100 %),
+16 ГБ ОЗУ, сетевой SSD 64 ГБ, статический IP. Порядок (с ноутбука, где
+настроен `yc`; `SSH_OPTS="-i ~/.ssh/mlops_vm"`, `CLOUD=voxel@<IP>`):
+
+```bash
+./infra/cloud/create-vm.sh                                 # группа безопасности, IP, ВМ
+rsync -a --exclude /data --exclude /.venv --exclude /.git --exclude /.mlops-secrets \
+  ./ $CLOUD:MLOps-ClearML-platform/
+ssh $CLOUD MLOps-ClearML-platform/infra/scripts/bootstrap-node.sh
+./infra/cloud/migrate-state.sh secrets mlops-vm $CLOUD     # те же ключи и id компании
+ssh $CLOUD MLOps-ClearML-platform/infra/scripts/deploy-clearml.sh
+./infra/cloud/migrate-state.sh data mlops-vm $CLOUD        # MongoDB, Elasticsearch, файлы
+ssh $CLOUD MLOps-ClearML-platform/infra/scripts/rewrite-addresses.sh
+# дальше на узле: build-glue-image.sh, deploy-clearml-agent.sh,
+# deploy-clearml-serving.sh, deploy-ui.sh, deploy-monitoring.sh, deploy-ingress.sh
+```
+
+`create-vm.sh` пишет на ВМ `~/.mlops-platform.env` с `ACCESS_MODE=ingress`,
+поэтому все адреса становятся `https://<сервис>.<IP через дефисы>.sslip.io`
+(sslip.io — бесплатный DNS, где имя указывает на IP из самого имени):
+
+| Имя | Сервис | Доступ |
+|---|---|---|
+| `app.` / `api.` / `files.` | веб-интерфейс, API и файлы ClearML | логин ClearML |
+| `ui.` | Streamlit | без входа |
+| `serve.` | API модели, `/serve/<эндпоинт>` | без входа, ограничение 20 запросов/с с адреса |
+| `grafana.` | дашборды | просмотр без входа |
+| `prometheus.` | цели, правила, алерты | отдельный логин, только чтение |
+| `alertmanager.` | алерты и маршрутизация | отдельный логин, только чтение |
+
+Безопасность публичной машины:
+
+- группа безопасности открывает только 80 и 443 для всех и 22 для адреса
+  администратора; NodePort-сервисы, API Kubernetes, kubelet и сеть подов
+  снаружи недоступны;
+- TLS-сертификаты Let's Encrypt получает Traefik, HTTP перенаправляется на
+  HTTPS;
+- Prometheus и Alertmanager за логином (`~/.mlops-secrets/monitoring-login.env`)
+  и только на чтение: маршрут пропускает GET/HEAD (у Prometheus ещё POST к
+  эндпоинтам запросов), поэтому `/-/quit`, `/-/reload`, admin API, новые
+  silence и отправка алертов снаружи получают 404;
+- поды и сам узел обращаются к публичным именам через внутренний адрес
+  Traefik (CoreDNS и `/etc/hosts`), поэтому ссылки на файлы, которые ClearML
+  сохраняет с публичным адресом, работают и изнутри кластера.
+
+Перенос данных — разовое копирование томов через SSH (ClearML на время
+копирования остановлен на обеих машинах, затем запускается снова), после
+него `rewrite-addresses.sh` меняет адреса домашней ВМ в MongoDB (ссылки на
+модели и артефакты, адрес выгрузки задач, текст отчёта) и в событиях
+Elasticsearch (таблицы со ссылками, логи). `verify_artifacts.py` затем
+скачивает каждую модель и артефакт по публичному адресу файлового сервера.
+
+Лист доступа для проверяющего (адреса, эндпоинты, логины) печатает
+`lecturer-access.sh`; его вывод хранится вне git. Остановить или удалить
+облачную машину — `./infra/cloud/delete-vm.sh [--stop]`.

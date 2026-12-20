@@ -1,0 +1,28 @@
+# Traefik bundled with k3s, configured for the public entry point
+# (ACCESS_MODE=ingress with TLS; applied by infra/scripts/deploy-ingress.sh):
+#   - Let's Encrypt certificates via the HTTP-01 challenge on port 80,
+#     kept on a persistent volume so restarts do not re-request them
+#   - every other request on port 80 is redirected to HTTPS
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+    persistence:
+      enabled: true
+    certificatesResolvers:
+      letsencrypt:
+        acme:
+          storage: /data/acme.json
+          httpChallenge:
+            entryPoint: web

@@ -14,6 +14,8 @@ NAMESPACE="${NAMESPACE:-clearml}"
 CHART_VERSION="${CLEARML_AGENT_CHART_VERSION:-5.3.3}"
 QUEUES=(default services)
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+# shellcheck source=lib/platform.sh
+. "$REPO_ROOT/infra/scripts/lib/platform.sh"
 
 set -a
 # shellcheck disable=SC1091
@@ -38,8 +40,7 @@ kubectl -n "$NAMESPACE" create secret generic clearml-agent-creds "${secret_args
   --dry-run=client -o yaml | kubectl apply -f -
 
 # Create the queues if missing (the glue image's launcher cannot do it).
-api="$(kubectl get node -o jsonpath='{.items[0].status.addresses[0].address}')"
-api="http://$api:30008"
+api="$LOCAL_API_URL"
 token="$(curl -fsS -u "$CLEARML_AGENT_ACCESS_KEY:$CLEARML_AGENT_SECRET_KEY" "$api/auth.login" \
   | jq -r .data.token)"
 call() { curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "$2" "$api/$1"; }
@@ -61,6 +62,9 @@ for queue in "${QUEUES[@]}"; do
     --version "$CHART_VERSION" \
     -f "$REPO_ROOT/infra/helm/clearml-agent/values.yaml" \
     -f "$REPO_ROOT/infra/helm/clearml-agent/values-$queue.yaml" \
+    --set-string agentk8sglue.apiServerUrlReference="$API_URL" \
+    --set-string agentk8sglue.fileServerUrlReference="$FILES_URL" \
+    --set-string agentk8sglue.webServerUrlReference="$WEB_URL" \
     --wait --timeout 10m >/dev/null
   # The glue pod reads credentials at start; restart it to pick up rotated ones.
   kubectl -n "$NAMESPACE" rollout restart "deployment/$release" >/dev/null

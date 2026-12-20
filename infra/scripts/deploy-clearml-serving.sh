@@ -16,6 +16,8 @@ NAMESPACE="${NAMESPACE:-clearml-serving}"
 CHART_VERSION="${CLEARML_SERVING_CHART_VERSION:-1.6.2}"
 SERVICE_NAME="${SERVING_SERVICE_NAME:-Amazon Reviews serving}"
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+# shellcheck source=lib/platform.sh
+. "$REPO_ROOT/infra/scripts/lib/platform.sh"
 umask 077
 
 set -a
@@ -82,6 +84,12 @@ helm upgrade --install clearml-serving clearml/clearml-serving \
   --set-string clearml.apiAccessKey="$CLEARML_AGENT_ACCESS_KEY" \
   --set-string clearml.apiSecretKey="$CLEARML_AGENT_SECRET_KEY" \
   --set-string clearml.servingTaskId="$CLEARML_SERVING_TASK_ID" \
+  --set-string clearml.apiHost="$API_URL" \
+  --set-string clearml.filesHost="$FILES_URL" \
+  --set-string clearml.webHost="$WEB_URL" \
+  --set-string clearml.defaultBaseServeUrl="$SERVE_URL" \
+  --set-string 'grafana.grafana\.ini.server.root_url'="$GRAFANA_URL" \
+  --set-string prometheus.server.baseURL="$PROMETHEUS_URL" \
   --wait --timeout 20m >/dev/null
 
 kubectl apply -f "$REPO_ROOT/infra/k8s/serving-nodeport.yaml" >/dev/null

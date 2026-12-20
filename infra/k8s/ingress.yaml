@@ -1,0 +1,102 @@
+# Public entry point (ACCESS_MODE=ingress): one Traefik route per service,
+# https://<service>.${DOMAIN}. Rendered and applied by
+# infra/scripts/deploy-ingress.sh (${DOMAIN}, ${ENTRYPOINT}, ${TLS_SPEC}).
+#
+#   app / api / files      ClearML web UI, API and file server (ClearML login);
+#                          the web UI finds api. and files. from its own app. name
+#   ui                     Streamlit UI (no login, only calls the model)
+#   serve                  model API (no login, rate-limited per client IP)
+#   grafana                dashboards (anonymous read-only, admin login to edit)
+#   prometheus             read-only, login: GET/HEAD, plus POST to the query
+#                          endpoints; /-/quit, /-/reload, admin API unreachable
+#   alertmanager           read-only, login: GET/HEAD only, so no new silences
+#                          and no injected alerts
+# Requests a route does not match get 404 from Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: clearml
+  namespace: clearml
+spec:
+  entryPoints: [${ENTRYPOINT}]
+  routes:
+    - match: Host(`app.${DOMAIN}`)
+      kind: Rule
+      services:
+        - name: clearml-webserver
+          port: 8080
+    - match: Host(`api.${DOMAIN}`)
+      kind: Rule
+      services:
+        - name: clearml-apiserver
+          port: 8008
+    - match: Host(`files.${DOMAIN}`)
+      kind: Rule
+      services:
+        - name: clearml-fileserver
+          port: 8081
+  tls: ${TLS_SPEC}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: monitoring-auth
+  namespace: clearml-serving
+spec:
+  basicAuth:
+    secret: monitoring-basic-auth
+    realm: monitoring
+    removeHeader: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: serve-ratelimit
+  namespace: clearml-serving
+spec:
+  rateLimit:
+    average: 20
+    burst: 40
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: serving
+  namespace: clearml-serving
+spec:
+  entryPoints: [${ENTRYPOINT}]
+  routes:
+    - match: Host(`serve.${DOMAIN}`)
+      kind: Rule
+      middlewares:
+        - name: serve-ratelimit
+      services:
+        - name: clearml-serving-inference
+          port: 8080
+    - match: Host(`ui.${DOMAIN}`)
+      kind: Rule
+      services:
+        - name: sentiment-ui
+          port: 8501
+    - match: Host(`grafana.${DOMAIN}`)
+      kind: Rule
+      services:
+        - name: clearml-serving-grafana
+          port: 80
+    - match: >-
+        Host(`prometheus.${DOMAIN}`) && (Method(`GET`) || Method(`HEAD`) ||
+        (Method(`POST`) && PathRegexp(`^/api/v1/(query|query_range|query_exemplars|series|labels|format_query|parse_query)$`)))
+      kind: Rule
+      middlewares:
+        - name: monitoring-auth
+      services:
+        - name: clearml-serving-prometheus-server
+          port: 80
+    - match: Host(`alertmanager.${DOMAIN}`) && (Method(`GET`) || Method(`HEAD`))
+      kind: Rule
+      middlewares:
+        - name: monitoring-auth
+      services:
+        - name: clearml-serving-alertmanager
+          port: 9093
+  tls: ${TLS_SPEC}

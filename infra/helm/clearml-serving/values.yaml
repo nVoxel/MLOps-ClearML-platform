@@ -5,11 +5,9 @@
 # API credentials, the serving task id and the Grafana admin password are
 # passed by infra/scripts/deploy-clearml-serving.sh from ~/.mlops-secrets.
 
-clearml:
-  apiHost: http://192.168.1.15:30008
-  filesHost: http://192.168.1.15:30081
-  webHost: http://192.168.1.15:30080
-  defaultBaseServeUrl: http://192.168.1.15:30090/serve
+# clearml.apiHost / filesHost / webHost / defaultBaseServeUrl and the public
+# Grafana / Prometheus URLs are set by deploy-clearml-serving.sh
+# from infra/scripts/lib/platform.sh.
 
 # Images: clearml-serving 1.3.5 (the chart still defaults to 1.3.0), pinned by digest.
 clearml_serving_inference:

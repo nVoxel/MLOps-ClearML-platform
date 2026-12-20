@@ -9,6 +9,8 @@ SECRETS_DIR="${SECRETS_DIR:-$HOME/.mlops-secrets}"
 NAMESPACE="${NAMESPACE:-clearml-serving}"
 IMAGE="localhost/sentiment-monitor:0.1.0"
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
+# shellcheck source=lib/platform.sh
+. "$REPO_ROOT/infra/scripts/lib/platform.sh"
 
 set -a
 # shellcheck disable=SC1091
@@ -19,9 +21,9 @@ set +a
 kubectl -n "$NAMESPACE" create secret generic clearml-api-creds \
   --from-literal=CLEARML_API_ACCESS_KEY="$CLEARML_AGENT_ACCESS_KEY" \
   --from-literal=CLEARML_API_SECRET_KEY="$CLEARML_AGENT_SECRET_KEY" \
-  --from-literal=CLEARML_API_HOST=http://192.168.1.15:30008 \
-  --from-literal=CLEARML_FILES_HOST=http://192.168.1.15:30081 \
-  --from-literal=CLEARML_WEB_HOST=http://192.168.1.15:30080 \
+  --from-literal=CLEARML_API_HOST="$API_URL" \
+  --from-literal=CLEARML_FILES_HOST="$FILES_URL" \
+  --from-literal=CLEARML_WEB_HOST="$WEB_URL" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 "$REPO_ROOT/infra/scripts/build-image.sh" "$REPO_ROOT" "$IMAGE" \

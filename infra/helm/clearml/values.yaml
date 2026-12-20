@@ -7,10 +7,9 @@
 
 clearml:
   cookieName: clearml-token-k8s
-  # Shown in the web UI "create credentials" dialog; must be reachable from
-  # laptops on the LAN and from pods (node IP + NodePort works for both).
-  clientConfigurationApiUrl: http://192.168.1.15:30008
-  clientConfigurationFilesUrl: http://192.168.1.15:30081
+  # clientConfigurationApiUrl / clientConfigurationFilesUrl (shown in the web
+  # UI "create credentials" dialog) and cookieDomain depend on the host's
+  # public address: deploy-clearml.sh sets them from infra/scripts/lib/platform.sh.
 
 apiserver:
   # apiserver.conf (fixed users) + secure.conf (services agent credentials)
@@ -29,6 +28,12 @@ apiserver:
       memory: 1536Mi
 
 fileserver:
+  # Downloads need a ClearML token. The web UI sends it in the session cookie,
+  # which the chart renames (clearml.cookieName), while the file server only
+  # looks for the default cookie name: accept both.
+  extraEnvs:
+    - name: CLEARML__FILESERVER__AUTH__COOKIE_NAMES
+      value: '["clearml-token-k8s", "clearml_token_basic"]'
   service:
     type: NodePort
     nodePort: 30081

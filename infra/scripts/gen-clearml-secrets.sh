@@ -4,9 +4,10 @@
 # Writes into $SECRETS_DIR (default ~/.mlops-secrets, mode 700):
 #   clearml-values.secret.yaml  extra Helm values with random server keys
 #   apiserver.conf              fixed web users (login/password)
-#   secure.conf                 services-agent API credentials
-#   agent.env                   the same agent credentials as env vars
+#   apiserver-session.env       apiserver session signing secret
+#   agent.env                   services-agent API credentials
 #   web-login.txt               web UI login for the human user
+# deploy-clearml.sh renders the apiserver's secure.conf from these files.
 # Nothing in this directory may be committed.
 set -euo pipefail
 
@@ -17,17 +18,22 @@ mkdir -p "$SECRETS_DIR"
 chmod 700 "$SECRETS_DIR"
 umask 077
 
-if [[ -f "$SECRETS_DIR/clearml-values.secret.yaml" ]]; then
-  echo "Secrets already exist in $SECRETS_DIR, not regenerating."
-  exit 0
-fi
-
 rand() { # rand <length> <charset>
   # tr gets SIGPIPE once head has enough bytes; that is expected.
   LC_ALL=C tr -dc "$2" </dev/urandom 2>/dev/null | head -c "$1" || true
 }
 key() { rand 20 'A-Z0-9'; }
 secret() { rand 50 'A-Za-z0-9'; }
+
+# Added after the first release; created on its own for existing installs.
+if [[ ! -f "$SECRETS_DIR/apiserver-session.env" ]]; then
+  echo "APISERVER_SESSION_SECRET=$(secret)" >"$SECRETS_DIR/apiserver-session.env"
+fi
+
+if [[ -f "$SECRETS_DIR/clearml-values.secret.yaml" ]]; then
+  echo "Secrets already exist in $SECRETS_DIR, not regenerating."
+  exit 0
+fi
 
 agent_key="$(key)"
 agent_secret="$(secret)"
@@ -59,15 +65,6 @@ auth {
         name: "$WEB_USER"
       }
     ]
-  }
-}
-EOF
-
-cat >"$SECRETS_DIR/secure.conf" <<EOF
-credentials {
-  services_agent {
-    user_key: "$agent_key"
-    user_secret: "$agent_secret"
   }
 }
 EOF
