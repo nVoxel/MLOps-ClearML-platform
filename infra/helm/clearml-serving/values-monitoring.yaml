@@ -148,10 +148,16 @@ prometheus:
             - alert: SentimentQualityDrop
               # Only samples of 100+ reviews: a 10 % canary share of one probe
               # run is too small to judge.
+              # A random sample of ~300 reviews has a standard error of ~0.015,
+              # so a single run lands below 0.88 about 1 % of the time with a
+              # healthy model (~2 false alerts a day over two endpoints). The
+              # probe pushes every 10 minutes and the value holds until the next
+              # push, so 15m means two bad runs in a row.
               expr: >-
                 min by (endpoint, engine, model) (
                   sentiment_probe_accuracy and on (endpoint, engine, model) sentiment_probe_reviews >= 100
                 ) < 0.88
+              for: 15m
               labels:
                 severity: critical
               annotations:

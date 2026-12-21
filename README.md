@@ -362,7 +362,7 @@ Auto-update: при публикации новой модели с именем
 | `SentimentNoTraffic` | нет запросов 10 минут | warning |
 | `SentimentPredictionDrift` | доля позитивных предсказаний за 15 минут отличается от 0.50 больше чем на 0.15 | warning |
 | `SentimentInputDrift` | доля отзывов не длиннее 25 слов за 15 минут > 30 % (на обучении 6 %) | warning |
-| `SentimentQualityDrop` | accuracy на контрольной выборке < 0.88 | critical |
+| `SentimentQualityDrop` | accuracy на контрольной выборке < 0.88 два запуска пробы подряд (15 минут) | critical |
 | `SentimentQualityProbeStale` | проба качества не проходила 30 минут | warning |
 | `TritonInferenceFailures` | ошибки инференса в Triton | warning |
 | `MonitoringTargetDown` | недоступен источник метрик | critical |
